@@ -2,11 +2,13 @@
 //! life is in browse.rs.
 use crate::{
     app::App,
+    cfg::Cfg,
     explorer::Goal,
     field::Field,
     files::{self, *},
     gfx::*,
     own::{self, CORNER},
+    panes::{self, Pane, Tab},
     pics::{self, Drawing, Pics},
     signs::{Sign, sign},
 };
@@ -33,14 +35,12 @@ pub const H: f32 = 600.0;
 /// The smallest window.
 pub const LEAST: (f32, f32) = (680.0, 380.0);
 pub const SIDE: f32 = 190.0;
-const BAR: f32 = 52.0;
+pub const BAR: f32 = 52.0;
 const HEAD: f32 = 26.0; // the titles of the columns
-const FOOT: f32 = 28.0;
-const ROW: f32 = 24.0;
-const CELL: (f32, f32) = (112.0, 118.0);
-const PICTURE: f32 = 64.0;
+pub const FOOT: f32 = 28.0;
+pub const ROW: f32 = 24.0;
 const LABEL: f32 = 15.0; // from one line of a name to the next
-const PAD: f32 = 14.0;
+pub const PAD: f32 = 14.0;
 const EDGE: f32 = 5.0; // here the mouse changes the size of the window
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -48,10 +48,17 @@ pub enum Mode {
     #[default]
     Icons,
     List,
+    Columns,
+    Gallery,
 }
 
 impl Mode {
-    pub const ALL: [(Mode, &str, Sign); 2] = [(Mode::Icons, "Icons", Sign::Grid), (Mode::List, "List", Sign::Lines)];
+    pub const ALL: [(Mode, &str, Sign); 4] =
+        [(Mode::Icons, "Icons", Sign::Grid), (Mode::List, "List", Sign::Lines), (Mode::Columns, "Columns", Sign::Columns), (Mode::Gallery, "Gallery", Sign::Gallery)];
+
+    pub fn named(name: &str) -> Option<Mode> {
+        Self::ALL.iter().find(|m| m.1.eq_ignore_ascii_case(name)).map(|m| m.0)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -71,6 +78,44 @@ pub enum Zone {
     Blank, // a free place in the folder
     Thumb, // of the scroll bar
     Crumb(usize),
+    Tab(usize),
+    TabClose(usize),
+    NewTab,
+    Pane(usize, Option<usize>),
+}
+
+pub const SIDEBAR_LINES: [(&str, &str); 11] = [
+    ("home", "Home"), ("desktop", "Desktop"), ("documents", "Documents"), ("downloads", "Downloads"), ("pictures", "Pictures"), ("music", "Music"), ("videos", "Videos"),
+    ("applications", "Applications"), ("onedrive", "OneDrive"), ("drives", "Drives"), ("trash", "Trash"),
+];
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Prefs {
+    pub icon: f32,
+    pub path_bar: bool,
+    pub preview: bool,
+    pub tabs: bool,
+    pub hidden: bool,
+    pub not_in_sidebar: Vec<String>,
+}
+
+impl Prefs {
+    pub fn of(c: &Cfg) -> Self {
+        Self {
+            icon: c.n("files.icon_size", 64.0, 32.0, 160.0),
+            path_bar: c.b("files.path_bar", true),
+            preview: c.b("files.preview", false),
+            tabs: c.b("files.tabs", true),
+            hidden: c.b("files.hidden", false),
+            not_in_sidebar: crate::game::names(&c.s("files.sidebar_hide", "")),
+        }
+    }
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self::of(&Cfg::default())
+    }
 }
 
 /// A line of the sidebar.
@@ -92,8 +137,14 @@ pub fn usual() -> Vec<(&'static str, Sign, PathBuf)> {
     all.into_iter().filter_map(|(n, s, id)| Some((n, s, files::known(id)?))).collect()
 }
 
+impl Line {
+    pub fn key(&self) -> String {
+        if self.sign == Some(Sign::Drive) { "drives".into() } else { self.name.to_lowercase() }
+    }
+}
+
 /// The whole sidebar.
-pub fn sidebar(usual: &[(&str, Sign, PathBuf)], added: &[PathBuf], cloud: Option<&Path>, drives: &[Drive]) -> Vec<Line> {
+pub fn sidebar(usual: &[(&str, Sign, PathBuf)], added: &[PathBuf], cloud: Option<&Path>, drives: &[Drive], hide: &[String]) -> Vec<Line> {
     let title = |name: &str| Line { name: name.into(), sign: None, to: None, free: None, own: false };
     let line = |name: &str, sign: Sign, to: Place| Line { name: name.into(), sign: Some(sign), to: Some(to), free: None, own: false };
     let mut v = vec![title("Favourites")];
@@ -104,6 +155,10 @@ pub fn sidebar(usual: &[(&str, Sign, PathBuf)], added: &[PathBuf], cloud: Option
     v.extend(cloud.map(|p| line("OneDrive", Sign::Cloud, Place::Dir(p.into()))));
     v.extend(drives.iter().map(|d| Line { free: d.free, ..line(&d.name, Sign::Drive, Place::Dir(d.root.clone())) }));
     v.push(Line { to: None, ..line("Trash", Sign::Bin, Place::Apps) });
+    v.retain(|l| l.sign.is_none() || l.own || !hide.contains(&l.key()));
+    if v.last().is_some_and(|l| l.sign.is_none()) {
+        v.pop();
+    }
     v
 }
 
@@ -143,7 +198,14 @@ pub struct View {
     pub cut: HashSet<PathBuf>, // on their way to somewhere else
     pub mode: Mode,
     pub sort: Sort,
-    pub hidden: bool, // hidden files are shown
+    pub prefs: Prefs,
+    pub history: History,
+    pub tabs: Vec<Tab>,
+    pub tab: usize,
+    pub before: Vec<Pane>,
+    pub next: Option<Pane>,
+    pub across: f32,
+    pub revealed_for: (usize, bool, i32),
     pub scroll: f32,
     pub side: Vec<Line>,
     pub side_scroll: f32,
@@ -169,6 +231,7 @@ pub struct Grid {
     w: f32,
     h: f32,
     n: usize,
+    flat: bool,
 }
 
 impl Grid {
@@ -176,30 +239,41 @@ impl Grid {
         let (x, y) = (self.left + self.w * (i % self.cols) as f32, self.top + self.h * (i / self.cols) as f32);
         rect(x, y, x + self.w, y + self.h)
     }
-    fn at(&self, x: f32, y: f32) -> Option<usize> {
+    pub fn at(&self, x: f32, y: f32) -> Option<usize> {
         let (c, r) = (((x - self.left) / self.w).floor(), ((y - self.top) / self.h).floor());
         (c >= 0.0 && r >= 0.0 && (c as usize) < self.cols).then(|| r as usize * self.cols + c as usize).filter(|i| *i < self.n)
     }
     fn rows(&self) -> usize {
         self.n.div_ceil(self.cols)
     }
-    pub fn tall(&self) -> f32 {
-        2.0 * self.top + self.h * self.rows() as f32
+    pub fn long(&self) -> f32 {
+        if self.flat { 2.0 * self.left + self.w * self.n as f32 } else { 2.0 * self.top + self.h * self.rows() as f32 }
+    }
+    fn span(&self, i: usize) -> (f32, f32) {
+        let c = self.cell(i);
+        if self.flat { (c.left, c.right) } else { (c.top, c.bottom) }
+    }
+    pub fn rows_of(n: usize, wide: f32) -> Self {
+        Grid { left: 6.0, top: 4.0, cols: 1, w: wide - 12.0, h: ROW, n, flat: false }
     }
     /// All in the lines between these two heights.
-    fn between(&self, from: f32, to: f32) -> Range<usize> {
+    pub fn between(&self, from: f32, to: f32) -> Range<usize> {
+        if self.flat {
+            let at = |x: f32| ((x - self.left) / self.w).max(0.0) as usize;
+            return at(from).min(self.n)..(at(to) + 1).min(self.n);
+        }
         let line = |y: f32| ((y - self.top) / self.h).max(0.0) as usize;
         (line(from) * self.cols).min(self.n)..((line(to) + 1) * self.cols).min(self.n)
     }
 }
 
-fn hit(r: &D2D_RECT_F, x: f32, y: f32) -> bool {
+pub fn hit(r: &D2D_RECT_F, x: f32, y: f32) -> bool {
     x >= r.left && x < r.right && y >= r.top && y < r.bottom
 }
 fn meet(a: &D2D_RECT_F, b: &D2D_RECT_F) -> bool {
     a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
 }
-fn moved(r: D2D_RECT_F, x: f32, y: f32) -> D2D_RECT_F {
+pub fn moved(r: D2D_RECT_F, x: f32, y: f32) -> D2D_RECT_F {
     rect(r.left + x, r.top + y, r.right + x, r.bottom + y)
 }
 
@@ -210,7 +284,32 @@ impl View {
 
     /// The part of the window where the files are.
     pub fn area(&self) -> D2D_RECT_F {
-        rect(SIDE, BAR + if self.mode == Mode::List { HEAD } else { 0.0 }, self.size.0, self.size.1 - FOOT)
+        let r = self.room();
+        match self.mode {
+            Mode::Icons => r,
+            Mode::List => rect(r.left, r.top + HEAD, r.right, r.bottom),
+            Mode::Columns => self.pane_area(self.before.len()),
+            Mode::Gallery => rect(r.left, r.bottom - panes::STRIP, r.right, r.bottom),
+        }
+    }
+
+    pub fn page(&self) -> f32 {
+        let a = self.area();
+        if self.mode == Mode::Gallery { a.right - a.left } else { a.bottom - a.top }
+    }
+
+    pub fn out(&self, r: D2D_RECT_F) -> D2D_RECT_F {
+        let a = self.area();
+        if self.mode == Mode::Gallery { moved(r, a.left - self.scroll, a.top) } else { moved(r, a.left, a.top - self.scroll) }
+    }
+
+    pub fn picture_size(&self, s: f32) -> i32 {
+        let size = match self.mode {
+            Mode::List | Mode::Columns => panes::SMALL,
+            Mode::Icons => self.prefs.icon,
+            Mode::Gallery => panes::THUMB,
+        };
+        (size * s).ceil() as i32
     }
 
     pub fn grid(&self) -> Grid {
@@ -218,11 +317,14 @@ impl View {
         let w = a.right - a.left;
         let n = self.items.len();
         match self.mode {
-            Mode::List => Grid { left: 8.0, top: 4.0, cols: 1, w: w - 24.0, h: ROW, n },
+            Mode::List => Grid { left: 8.0, top: 4.0, cols: 1, w: w - 24.0, h: ROW, n, flat: false },
+            Mode::Columns => Grid::rows_of(n, w),
+            Mode::Gallery => Grid { left: PAD, top: 8.0, cols: n.max(1), w: panes::THUMB + 20.0, h: panes::THUMB + 16.0, n, flat: true },
             Mode::Icons => {
                 let room = w - 2.0 * PAD;
-                let cols = ((room / CELL.0) as usize).max(1);
-                Grid { left: PAD, top: 8.0, cols, w: room / cols as f32, h: CELL.1, n }
+                let (wide, high) = (self.prefs.icon + 48.0, self.prefs.icon + 54.0);
+                let cols = ((room / wide) as usize).max(1);
+                Grid { left: PAD, top: 8.0, cols, w: room / cols as f32, h: high, n, flat: false }
             }
         }
     }
@@ -230,12 +332,11 @@ impl View {
     /// A place in the window, measured from the top of the folder.
     pub fn inner(&self, x: f32, y: f32) -> (f32, f32) {
         let a = self.area();
-        (x - a.left, y - a.top + self.scroll)
+        if self.mode == Mode::Gallery { (x - a.left + self.scroll, y - a.top) } else { (x - a.left, y - a.top + self.scroll) }
     }
 
     pub fn end(&self) -> f32 {
-        let a = self.area();
-        (self.grid().tall() - (a.bottom - a.top)).max(0.0)
+        (self.grid().long() - self.page()).max(0.0)
     }
 
     pub fn side_end(&self) -> f32 {
@@ -258,9 +359,10 @@ impl View {
     pub fn columns(&self) -> Vec<(By, f32, f32)> {
         let a = self.area();
         let (l, r) = (a.left + 14.0, a.right - 20.0);
-        let kind = if r - l > 600.0 { 150.0 } else { 0.0 };
-        let (date, size) = (150.0, 82.0);
+        let fits = |from: f32, wide: f32| if r - l > from { wide } else { 0.0 };
+        let (kind, date, size) = (fits(600.0, 150.0), fits(360.0, 150.0), fits(200.0, 82.0));
         let mut v = vec![(By::Name, l, r - kind - date - size), (By::Date, r - kind - date - size, r - kind - size), (By::Size, r - kind - size, r - kind)];
+        v.retain(|c| c.2 > c.1);
         if kind > 0.0 {
             v.push((By::Kind, r - kind, r));
         }
@@ -288,15 +390,21 @@ impl View {
         let l = r - 34.0 - 8.0 - 34.0 * Mode::ALL.len() as f32;
         v.extend(Mode::ALL.iter().enumerate().map(|(i, m)| (Zone::Mode(m.0), rect(l + 34.0 * i as f32, 11.0, l + 34.0 * (i + 1) as f32, 41.0))));
         if self.mode == Mode::List {
-            v.extend(self.columns().into_iter().map(|(b, l, r)| (Zone::Head(b), rect(l, BAR, r, BAR + HEAD))));
+            let top = self.room().top;
+            v.extend(self.columns().into_iter().map(|(b, l, r)| (Zone::Head(b), rect(l, top, r, top + HEAD))));
         }
+        v.extend(self.tab_boxes());
         v.extend(self.crumb_boxes().into_iter().map(|(i, r)| (Zone::Crumb(i), r)));
-        v.extend(self.thumb().map(|r| (Zone::Thumb, rect(r.left - 4.0, r.top, self.size.0 - EDGE, r.bottom))));
+        let reachable = |r: &D2D_RECT_F| r.left - 4.0 >= SIDE && r.right < self.room().right;
+        v.extend(self.thumb().filter(reachable).map(|r| (Zone::Thumb, rect(r.left - 4.0, r.top, r.right + 1.0, r.bottom))));
         v
     }
 
     /// The way to the folder. When there is no room, its beginning is left out.
     fn crumb_boxes(&self) -> Vec<(usize, D2D_RECT_F)> {
+        if !self.prefs.path_bar {
+            return vec![];
+        }
         let (l, r) = (SIDE + PAD - 4.0, self.size.0 - 250.0);
         let wide = |c: &Crumb| c.w + 26.0;
         let step = 12.0;
@@ -319,21 +427,21 @@ impl View {
     /// The scroll bar, when there is more than fits.
     pub fn thumb(&self) -> Option<D2D_RECT_F> {
         let (a, end) = (self.area(), self.end());
-        let (t, h) = (a.top + 4.0, a.bottom - a.top - 8.0);
+        let flat = self.mode == Mode::Gallery;
+        let (t, h) = (if flat { a.left } else { a.top } + 4.0, self.page() - 8.0);
         let len = (h * h / (h + end)).max(30.0).min(h);
         let y = t + (h - len) * (self.scroll / end).clamp(0.0, 1.0);
-        (end > 0.5).then(|| rect(a.right - EDGE - 8.0, y, a.right - EDGE - 1.0, y + len))
+        (end > 0.5).then(|| if flat { rect(y, a.bottom - 9.0, y + len, a.bottom - 2.0) } else { rect(a.right - EDGE - 8.0, y, a.right - EDGE - 1.0, y + len) })
     }
 
     /// How far the folder scrolls when the bar is moved by `d`.
     pub fn drag_bar(&self, d: f32) -> f32 {
-        let a = self.area();
-        let free = a.bottom - a.top - 8.0 - self.thumb().map_or(0.0, |t| t.bottom - t.top);
+        let free = self.page() - 8.0 - self.thumb().map_or(0.0, |t| (t.right - t.left).max(t.bottom - t.top));
         if free > 0.0 { d * self.end() / free } else { 0.0 }
     }
 
     /// The parts of an item that belong to it, in the measures of the folder: its picture and its name.
-    fn parts(&self, i: usize) -> [D2D_RECT_F; 2] {
+    pub fn parts(&self, i: usize) -> [D2D_RECT_F; 2] {
         let c = self.grid().cell(i);
         match self.mode {
             Mode::List => {
@@ -341,9 +449,11 @@ impl View {
                 let l = n.1 - self.area().left;
                 [rect(l, c.top, l + 24.0, c.bottom), rect(l + 24.0, c.top, n.2 - self.area().left, c.bottom)]
             }
+            Mode::Columns => [rect(c.left, c.top, c.left + 26.0, c.bottom), rect(c.left + 26.0, c.top, c.right, c.bottom)],
+            Mode::Gallery => [c, rect(c.left, c.bottom, c.left, c.bottom)],
             Mode::Icons => {
                 let (x, y) = ((c.left + c.right) / 2.0, c.top + 3.0);
-                let half = PICTURE / 2.0 + 6.0;
+                let half = self.prefs.icon / 2.0 + 6.0;
                 [rect(x - half, y, x + half, y + 2.0 * half), rect(c.left + 3.0, y + 2.0 * half + 2.0, c.right - 3.0, y + 2.0 * half + 4.0 + 2.0 * LABEL)]
             }
         }
@@ -362,19 +472,21 @@ impl View {
         if x < SIDE {
             return self.side_lines().iter().find(|(i, r)| y >= BAR && hit(r, x, y) && self.side[*i].sign.is_some()).map(|l| Zone::Side(l.0));
         }
-        let a = self.area();
-        if !hit(&a, x, y) {
+        if !hit(&self.room(), x, y) {
             return None;
         }
+        if !hit(&self.area(), x, y) {
+            return self.beside_area(x, y);
+        }
         let (ix, iy) = self.inner(x, y);
-        let i = self.grid().at(ix, iy).filter(|i| self.mode == Mode::List || self.on_item(*i, x, y));
+        let i = self.grid().at(ix, iy).filter(|i| self.mode != Mode::Icons || self.on_item(*i, x, y));
         Some(i.map_or(Zone::Blank, Zone::Item))
     }
 
     /// Whether this is between two favourites, where another one can be put.
     pub fn in_favourites(&self, x: f32, y: f32) -> bool {
         let lines = self.side_lines();
-        let end = lines.iter().find(|(i, _)| *i > 0 && self.side[*i].sign.is_none()).map_or(0.0, |l| l.1.bottom);
+        let end = lines.iter().find(|(i, _)| *i > 0 && self.side[*i].sign.is_none()).or(lines.last()).map_or(0.0, |l| l.1.bottom);
         x < SIDE && y >= BAR && y < end && !lines.iter().any(|(i, r)| self.side[*i].sign.is_some() && y >= r.top + 6.0 && y < r.bottom - 6.0)
     }
 
@@ -391,16 +503,21 @@ impl View {
             Zone::Crumb(i) => Some((self.crumbs.get(i).filter(|c| c.dir).and_then(|c| to(&c.to))?, z)),
             Zone::Item(i) if self.items[i].dir && self.on_item(i, x, y) => Some((Goal::Dir(self.dir()?.join(&self.items[i].rel)), z)),
             Zone::Item(_) | Zone::Blank => here(),
+            Zone::Tab(i) => Some((to(self.tab_place(i)?)?, z)),
+            Zone::Pane(k, i) => {
+                let p = self.pane(k)?;
+                let folder = i.and_then(|i| p.items.get(i)).filter(|i| i.dir);
+                Some((Goal::Dir(folder.map_or(p.place.clone(), |i| p.place.join(&i.rel))), if folder.is_some() { z } else { Zone::Pane(k, None) }))
+            }
             _ => None,
         }
     }
 
     pub fn place_of(&self, z: Zone) -> Option<D2D_RECT_F> {
         match z {
-            Zone::Item(i) => (i < self.items.len()).then(|| {
-                let a = self.area();
-                moved(self.grid().cell(i), a.left, a.top - self.scroll)
-            }),
+            Zone::Item(i) => (i < self.items.len()).then(|| self.out(self.grid().cell(i))),
+            Zone::Pane(k, None) => self.pane(k).map(|_| self.pane_area(k)),
+            Zone::Pane(k, Some(i)) => self.pane(k).filter(|p| i < p.items.len()).map(|p| p.row(self.pane_area(k), i)),
             Zone::Side(i) => self.side_lines().into_iter().find(|l| l.0 == i).map(|l| l.1),
             Zone::Blank => Some(self.area()),
             _ => self.buttons().into_iter().find(|b| b.0 == z).map(|b| b.1),
@@ -409,14 +526,12 @@ impl View {
 
     /// The items one can see now.
     pub fn seen(&self) -> Range<usize> {
-        let a = self.area();
-        self.grid().between(self.scroll, self.scroll + a.bottom - a.top)
+        self.grid().between(self.scroll, self.scroll + self.page())
     }
 
     /// These and one more page in both directions: what is worth having pictures of.
     pub fn near(&self) -> Range<usize> {
-        let (a, g) = (self.area(), self.grid());
-        let page = a.bottom - a.top;
+        let (g, page) = (self.grid(), self.page());
         g.between(self.scroll - page, self.scroll + 2.0 * page)
     }
 
@@ -429,14 +544,13 @@ impl View {
 
     /// How far to scroll so that this one can be seen.
     pub fn reach(&self, i: usize) -> f32 {
-        let (a, c) = (self.area(), self.grid().cell(i));
-        let page = a.bottom - a.top;
-        self.scroll.max(c.bottom + 4.0 - page).min(c.top - 4.0).clamp(0.0, self.end())
+        let ((from, to), page) = (self.grid().span(i), self.page());
+        self.scroll.max(to + 4.0 - page).min(from - 4.0).clamp(0.0, self.end())
     }
 
     /// The scrolling with which the line of this one is the first.
     pub fn reach_top(&self, i: usize) -> f32 {
-        self.grid().cell(i).top
+        self.grid().span(i).0
     }
 
     /// The one that an arrow key leads to.
@@ -446,6 +560,9 @@ impl View {
             return None;
         }
         let Some(at) = self.chosen.at(&self.items).map(|i| i as i32) else { return Some(if dx + dy > 0 { 0 } else { n as usize - 1 }) };
+        if self.mode == Mode::Gallery {
+            return Some((at + dx).clamp(0, n - 1) as usize);
+        }
         let to = at + dx + dy * cols;
         // Down from the line before the last leads to the last one, also when there is nothing right below.
         let last = if dy > 0 && at / cols < (n - 1) / cols { n - 1 } else { at };
@@ -528,27 +645,27 @@ pub struct Look<'a> {
 }
 
 impl Look<'_> {
-    fn big(&self, r: D2D_RECT_F) -> D2D_RECT_F {
+    pub fn big(&self, r: D2D_RECT_F) -> D2D_RECT_F {
         let s = self.s;
         rect(r.left * s, r.top * s, r.right * s, r.bottom * s)
     }
-    fn round(&self, r: D2D_RECT_F, k: f32) -> D2D1_ROUNDED_RECT {
+    pub fn round(&self, r: D2D_RECT_F, k: f32) -> D2D1_ROUNDED_RECT {
         D2D1_ROUNDED_RECT { rect: self.big(r), radiusX: k * self.s, radiusY: k * self.s }
     }
-    fn tone(&self, a: f32) -> Result<ID2D1SolidColorBrush> {
+    pub fn tone(&self, a: f32) -> Result<ID2D1SolidColorBrush> {
         brush(self.rt, App::ink_on(self.light, a))
     }
-    fn accent(&self, a: f32) -> Result<ID2D1SolidColorBrush> {
+    pub fn accent(&self, a: f32) -> Result<ID2D1SolidColorBrush> {
         brush(self.rt, crate::hue::faded(crate::hue::now(self.light).accent, a))
     }
-    fn selected(&self) -> Result<(ID2D1SolidColorBrush, ID2D1SolidColorBrush)> {
+    pub fn selected(&self) -> Result<(ID2D1SolidColorBrush, ID2D1SolidColorBrush)> {
         let hue = crate::hue::now(self.light);
         Ok((brush(self.rt, hue.select)?, brush(self.rt, hue.select_ink)?))
     }
     fn page(&self) -> D2D1_COLOR_F {
         if self.light { rgba(1.0, 1.0, 1.0, 1.0) } else { rgba(0.118, 0.118, 0.128, 1.0) }
     }
-    fn clip(&self, r: D2D_RECT_F, f: impl FnOnce() -> Result<()>) -> Result<()> {
+    pub fn clip(&self, r: D2D_RECT_F, f: impl FnOnce() -> Result<()>) -> Result<()> {
         unsafe { self.rt.PushAxisAlignedClip(&self.big(r), D2D1_ANTIALIAS_MODE_ALIASED) };
         let r = f();
         unsafe { self.rt.PopAxisAlignedClip() };
@@ -626,12 +743,11 @@ pub fn search_text(v: &View) -> D2D_RECT_F {
 pub fn edit_text(g: &Gfx, v: &View) -> Option<D2D_RECT_F> {
     let e = v.edit.as_ref()?;
     let i = v.items.iter().position(|i| i.rel == e.rel)?;
-    let (a, [_, n]) = (v.area(), v.parts(i));
-    let n = moved(n, a.left, a.top - v.scroll);
+    let n = if v.mode == Mode::Gallery { v.caption() } else { v.out(v.parts(i)[1]) };
     let w = text_width(g, &g.font(12.0, 400).ok()?, &e.field.text()).ok()? + 4.0;
     Some(match v.mode {
-        Mode::List => rect(n.left + 4.0, n.top + 3.0, (n.left + 4.0 + w.max(60.0)).min(n.right - 6.0), n.bottom - 3.0),
-        Mode::Icons => {
+        Mode::List | Mode::Columns => rect(n.left + 4.0, n.top + 3.0, (n.left + 4.0 + w.max(60.0)).min(n.right - 6.0), n.bottom - 3.0),
+        Mode::Icons | Mode::Gallery => {
             let (x, half) = ((n.left + n.right) / 2.0, (w / 2.0).clamp(24.0, (n.right - n.left) / 2.0 - 2.0));
             rect(x - half, n.top - 1.0, x + half, n.top + LABEL + 2.0)
         }
@@ -646,11 +762,6 @@ pub fn spot(g: &Gfx, size: f32, t: &Field, r: D2D_RECT_F, x: f32) -> usize {
     (0..=t.len()).min_by(|a, b| (wide(*a) - x).abs().total_cmp(&(wide(*b) - x).abs())).unwrap_or(0)
 }
 
-/// How large the pictures are, in pixels.
-pub fn picture_size(m: Mode, s: f32) -> i32 {
-    (if m == Mode::List { 18.0 } else { PICTURE } * s).ceil() as i32
-}
-
 pub fn paint(l: &Look, v: &View, pics: &Pics) -> Result<()> {
     let (rt, s, g) = (l.rt, l.s, l.g);
     let (w, h) = v.size;
@@ -662,9 +773,13 @@ pub fn paint(l: &Look, v: &View, pics: &Pics) -> Result<()> {
         part(rect(0.0, 0.0, SIDE, h), if l.light { rgba(0.93, 0.93, 0.95, thick) } else { rgba(0.16, 0.16, 0.18, thick) })?;
         part(rect(SIDE, 0.0, w, h), l.page())?;
         rt.FillRectangle(&l.big(rect(SIDE - 0.4, 0.0, SIDE + 0.4, h)), &line);
-        l.clip(v.area(), || files_of(l, v, pics))?;
+        l.clip(v.room(), || files_of(l, v, pics))?;
         if v.mode == Mode::List {
             heads(l, v)?;
+        }
+        panes::tab_bar(l, v)?;
+        if v.has_panel() {
+            l.clip(v.panel(), || panes::details(l, v, pics, v.panel()))?;
         }
         panel_edge(rt, w * s, h * s, CORNER * s, l.light)?;
         own::lights(rt, s, l.light, l.active, matches!(v.hover, Some(Zone::Close | Zone::Mini | Zone::Zoom)), true)?;
@@ -708,7 +823,7 @@ pub fn paint(l: &Look, v: &View, pics: &Pics) -> Result<()> {
         foot(l, v, pics)?;
         if let Some(t) = &v.note {
             let f = g.font_cut(12.5 * s, 500)?;
-            let (a, n) = (v.area(), text_width(g, &f, t)? / s + 30.0);
+            let (a, n) = (v.room(), text_width(g, &f, t)? / s + 30.0);
             let (x, half) = ((a.left + a.right) / 2.0, (n / 2.0).min((a.right - a.left) / 2.0 - 16.0));
             let r = rect(x - half, a.bottom - 46.0, x + half, a.bottom - 14.0);
             for (d, k) in [(4.0, 0.04), (2.5, 0.06), (1.0, 0.09)] {
@@ -749,13 +864,12 @@ fn side(l: &Look, v: &View) -> Result<()> {
                     rt.FillRoundedRectangle(&b, &l.tone(0.05)?);
                 }
             }
-            let white = brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?;
             let (a, b) = if v.drop == Some(z) { (&on_accent, &on_accent) } else { (if l.active { &accent } else { &soft }, &ink) };
             sign(rt, sg, l.big(rect(r.left + 6.0, r.top, r.left + 26.0, r.bottom)), 14.5 * s, a)?;
             let room = e.free.map(room_text).unwrap_or_default();
             let used = if room.is_empty() { 0.0 } else { text_width(l.g, &free, &room)? / s + 6.0 };
             text(rt, &name, &e.name, l.big(rect(r.left + 33.0, r.top, r.right - 8.0 - used, r.bottom)), b, Align::Left);
-            text(rt, &free, &room, l.big(rect(r.left + 33.0, r.top + 1.0, r.right - 8.0, r.bottom + 1.0)), if v.drop == Some(z) { &white } else { &soft }, Align::Right);
+            text(rt, &free, &room, l.big(rect(r.left + 33.0, r.top + 1.0, r.right - 8.0, r.bottom + 1.0)), if v.drop == Some(z) { &on_accent } else { &soft }, Align::Right);
         }
         Ok(())
     })
@@ -763,7 +877,7 @@ fn side(l: &Look, v: &View) -> Result<()> {
 
 fn heads(l: &Look, v: &View) -> Result<()> {
     let (rt, s) = (l.rt, l.s);
-    let (ink, soft) = (l.tone(1.0)?, l.tone(0.55)?);
+    let (ink, soft, top) = (l.tone(1.0)?, l.tone(0.55)?, v.room().top);
     for (i, (b, x, r)) in v.columns().into_iter().enumerate() {
         let on = v.sort.by == b;
         let t = By::ALL.iter().find(|a| a.0 == b).map_or("", |a| a.1);
@@ -771,24 +885,24 @@ fn heads(l: &Look, v: &View) -> Result<()> {
         let z = Zone::Head(b);
         unsafe {
             if v.hover == Some(z) || v.pressed == Some(z) {
-                rt.FillRoundedRectangle(&l.round(rect(x - 4.0, BAR + 3.0, r - 4.0, BAR + HEAD - 3.0), 5.0), &l.tone(0.05)?);
+                rt.FillRoundedRectangle(&l.round(rect(x - 4.0, top + 3.0, r - 4.0, top + HEAD - 3.0), 5.0), &l.tone(0.05)?);
             }
             if i > 0 {
-                rt.FillRectangle(&l.big(rect(x - 0.4, BAR + 6.0, x + 0.4, BAR + HEAD - 6.0)), &l.tone(0.10)?);
+                rt.FillRectangle(&l.big(rect(x - 0.4, top + 6.0, x + 0.4, top + HEAD - 6.0)), &l.tone(0.10)?);
             }
             let end = b == By::Size;
             let (from, to) = (x + if i > 0 { 8.0 } else { 4.0 }, r - if end { 10.0 } else { 18.0 });
-            text(rt, &f, t, l.big(rect(from, BAR, to, BAR + HEAD)), if on { &ink } else { &soft }, if end { Align::Right } else { Align::Left });
+            text(rt, &f, t, l.big(rect(from, top, to, top + HEAD)), if on { &ink } else { &soft }, if end { Align::Right } else { Align::Left });
             if on {
                 let n = text_width(l.g, &f, t)? / s;
-                let (x, y, d) = (if end { to - n - 9.0 } else { from + n + 9.0 }, BAR + HEAD / 2.0, if v.sort.down { 1.0 } else { -1.0 });
+                let (x, y, d) = (if end { to - n - 9.0 } else { from + n + 9.0 }, top + HEAD / 2.0, if v.sort.down { 1.0 } else { -1.0 });
                 let p = |dx: f32, dy: f32| Vector2 { X: (x + dx) * s, Y: (y + dy * d) * s };
                 rt.DrawLine(p(-3.0, -1.5), p(0.0, 1.5), &soft, 1.2 * s, None);
                 rt.DrawLine(p(0.0, 1.5), p(3.0, -1.5), &soft, 1.2 * s, None);
             }
         }
     }
-    unsafe { rt.FillRectangle(&l.big(rect(SIDE + PAD, BAR + HEAD - 0.8, v.size.0 - PAD, BAR + HEAD)), &l.tone(0.09)?) };
+    unsafe { rt.FillRectangle(&l.big(rect(SIDE + PAD, top + HEAD - 0.8, v.room().right - PAD, top + HEAD)), &l.tone(0.09)?) };
     Ok(())
 }
 
@@ -836,7 +950,8 @@ fn empty(v: &View) -> Option<(&'static str, &'static str)> {
 }
 
 fn files_of(l: &Look, v: &View, pics: &Pics) -> Result<()> {
-    let (rt, s, g, a) = (l.rt, l.s, l.g, v.area());
+    let (rt, s, g) = (l.rt, l.s, l.g);
+    let a = if v.mode == Mode::Gallery { v.room() } else { v.area() };
     if let Some((t, u)) = empty(v) {
         let (x, y) = ((a.left + a.right) / 2.0, (a.top + a.bottom) / 2.0 - 6.0);
         sign(rt, if v.trouble == Some(Trouble::Denied) { Sign::Lock } else if v.find.is_empty() { Sign::Folder } else { Sign::Search }, l.big(rect(x - 20.0, y - 56.0, x + 20.0, y - 16.0)), 34.0 * s, &brush(rt, if l.light { rgba(0.79, 0.79, 0.80, 1.0) } else { rgba(0.32, 0.32, 0.34, 1.0) })?)?;
@@ -845,11 +960,13 @@ fn files_of(l: &Look, v: &View, pics: &Pics) -> Result<()> {
     }
     match v.mode {
         Mode::Icons => icons_of(l, v, pics)?,
-        Mode::List => list_of(l, v, pics)?,
+        Mode::List => l.clip(a, || list_of(l, v, pics))?,
+        Mode::Columns => panes::columns_of(l, v, pics)?,
+        Mode::Gallery => panes::gallery_of(l, v, pics)?,
     }
     unsafe {
         if let Some(b) = &v.band {
-            let r = moved(band_box(b), a.left, a.top - v.scroll);
+            let r = v.out(band_box(b));
             rt.FillRectangle(&l.big(r), &l.accent(0.14)?);
             rt.DrawRectangle(&l.big(r), &l.accent(0.55)?, 1.0, None);
         }
@@ -865,17 +982,17 @@ fn files_of(l: &Look, v: &View, pics: &Pics) -> Result<()> {
 }
 
 /// The picture of an item, from the best that is there.
-fn picture(l: &Look, v: &View, pics: &Pics, it: &Item, r: D2D_RECT_F, n: i32, faint: bool) -> Result<()> {
-    let (alpha, small) = (if faint { 0.45 } else { 1.0 }, v.mode == Mode::List);
+pub fn picture(l: &Look, v: &View, pics: &Pics, dir: Option<&Path>, it: &Item, r: D2D_RECT_F, n: i32) -> Result<()> {
+    let (alpha, small) = (if is_faint(v, dir, it) { 0.45 } else { 1.0 }, n as f32 <= (panes::SMALL * l.s).ceil());
     if it.dir {
         if let Some(p) = pics.own(l.g, Drawing::Folder, n) {
             let r = p.draw(l.rt, r, 0.0, alpha)?;
-            let path = v.dir().map(|d| d.join(&it.rel));
+            let path = dir.map(|d| d.join(&it.rel));
             if let Some(u) = path.filter(|_| !small).and_then(|p| v.usual.iter().find(|u| same(&u.2, &p))) {
                 pics::mark(l.rt, u.1, r)?;
             }
         }
-    } else if let Some((p, image)) = pics.get(&pics::wishes(v.dir(), it, n)) {
+    } else if let Some((p, image)) = pics.get(&pics::wishes(dir, it, n)) {
         let k = if small { 2.0 * l.s } else { 3.0 * l.s };
         let r = p.draw(l.rt, r, if image { k } else { 0.0 }, alpha)?;
         if image {
@@ -893,25 +1010,25 @@ fn picture(l: &Look, v: &View, pics: &Pics, it: &Item, r: D2D_RECT_F, n: i32, fa
     Ok(())
 }
 
-fn is_faint(v: &View, it: &Item) -> bool {
-    it.hidden() || !v.cut.is_empty() && v.dir().is_some_and(|d| v.cut.contains(&d.join(&it.rel)))
+fn is_faint(v: &View, dir: Option<&Path>, it: &Item) -> bool {
+    it.hidden() || !v.cut.is_empty() && dir.is_some_and(|d| v.cut.contains(&d.join(&it.rel)))
 }
 
 fn icons_of(l: &Look, v: &View, pics: &Pics) -> Result<()> {
-    let (rt, s, g, a) = (l.rt, l.s, l.g, v.area());
-    let (ink, white) = (l.tone(1.0)?, brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?);
+    let (rt, s, g) = (l.rt, l.s, l.g);
+    let (ink, (select, select_ink)) = (l.tone(1.0)?, l.selected()?);
     let f = g.font_cut(12.0 * s, 400)?;
-    let n = picture_size(v.mode, s);
+    let (n, off) = (v.picture_size(s), l.tone(0.14)?);
     for i in v.seen() {
         let it = &v.items[i];
-        let [p, t] = v.parts(i).map(|r| moved(r, a.left, a.top - v.scroll));
+        let [p, t] = v.parts(i).map(|r| v.out(r));
         let (on, over, edit) = (v.chosen.has(it), v.drop == Some(Zone::Item(i)), v.edit.as_ref().is_some_and(|e| e.rel == it.rel));
         if on || over {
             unsafe { rt.FillRoundedRectangle(&l.round(p, 9.0), &if over { l.accent(0.35)? } else { l.tone(if l.light { 0.09 } else { 0.14 })? }) };
         }
         // On whole pixels, or it would be blurred.
         let (x, y) = (((p.left + p.right) / 2.0 * s - n as f32 / 2.0).round(), ((p.top + 6.0) * s).round());
-        picture(l, v, pics, it, rect(x, y, x + n as f32, y + n as f32), n, is_faint(v, it))?;
+        picture(l, v, pics, v.dir(), it, rect(x, y, x + n as f32, y + n as f32), n)?;
         if edit {
             continue;
         }
@@ -920,9 +1037,9 @@ fn icons_of(l: &Look, v: &View, pics: &Pics) -> Result<()> {
         unsafe {
             if on || over {
                 let b = rect(used.left - 5.0 * s, used.top - 0.5 * s, used.right + 5.0 * s, used.bottom + 1.5 * s);
-                rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: b, radiusX: 5.0 * s, radiusY: 5.0 * s }, &if lit { l.selected()?.0 } else { l.tone(0.14)? });
+                rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: b, radiusX: 5.0 * s, radiusY: 5.0 * s }, if lit { &select } else { &off });
             }
-            rt.DrawTextLayout(Vector2 { X: t.left * s, Y: t.top * s }, &lay, if lit { &white } else { &ink }, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+            rt.DrawTextLayout(Vector2 { X: t.left * s, Y: t.top * s }, &lay, if lit { &select_ink } else { &ink }, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
         }
     }
     edit_box(l, v)
@@ -930,10 +1047,11 @@ fn icons_of(l: &Look, v: &View, pics: &Pics) -> Result<()> {
 
 fn list_of(l: &Look, v: &View, pics: &Pics) -> Result<()> {
     let (rt, s, g, a) = (l.rt, l.s, l.g, v.area());
-    let (ink, soft, white, pale) = (l.tone(1.0)?, l.tone(0.55)?, brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?, brush(rt, rgba(1.0, 1.0, 1.0, 0.8))?);
+    let (ink, soft, (_, select_ink)) = (l.tone(1.0)?, l.tone(0.55)?, l.selected()?);
+    let select_soft = brush(rt, crate::hue::faded(crate::hue::now(l.light).select_ink, 0.75))?;
     let (f, small) = (g.font_cut(12.5 * s, 400)?, g.font_cut(12.0 * s, 400)?);
-    let (n, grid, seen) = (picture_size(v.mode, s), v.grid(), v.seen());
-    let row = |i: usize| moved(grid.cell(i), a.left, a.top - v.scroll);
+    let (n, grid, seen) = (v.picture_size(s), v.grid(), v.seen());
+    let row = |i: usize| v.out(grid.cell(i));
     let on = |i: usize| v.items.get(i).is_some_and(|it| v.chosen.has(it));
     // Every other line is a little darker, also where there are no files any more.
     let first = (v.scroll / ROW) as usize;
@@ -958,9 +1076,9 @@ fn list_of(l: &Look, v: &View, pics: &Pics) -> Result<()> {
             unsafe { rt.FillRoundedRectangle(&l.round(r, 6.0), &l.accent(0.35)?) };
         }
         let lit = on(i) && l.active;
-        let (main, other) = if lit { (&white, &pale) } else { (&ink, &soft) };
+        let (main, other) = if lit { (&select_ink, &select_soft) } else { (&ink, &soft) };
         let (x, y) = (((columns[0].1 + 2.0) * s).round(), ((r.top + r.bottom) / 2.0 * s - n as f32 / 2.0).round());
-        picture(l, v, pics, it, rect(x, y, x + n as f32, y + n as f32), n, is_faint(v, it))?;
+        picture(l, v, pics, v.dir(), it, rect(x, y, x + n as f32, y + n as f32), n)?;
         for (by, from, to) in &columns {
             let part = |d: f32, e: f32| l.big(rect(from + d, r.top, to - e, r.bottom));
             match by {
@@ -975,7 +1093,7 @@ fn list_of(l: &Look, v: &View, pics: &Pics) -> Result<()> {
     edit_box(l, v)
 }
 
-fn edit_box(l: &Look, v: &View) -> Result<()> {
+pub fn edit_box(l: &Look, v: &View) -> Result<()> {
     let (Some(e), Some(r)) = (&v.edit, edit_text(l.g, v)) else { return Ok(()) };
     let b = l.round(rect(r.left - 4.0, r.top - 1.5, r.right + 4.0, r.bottom + 1.5), 4.0);
     unsafe {
@@ -986,14 +1104,14 @@ fn edit_box(l: &Look, v: &View) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::{files::tests::item, pics::Pic};
     use windows::Win32::Foundation::HWND;
 
     const NOW: u64 = 134_112_000_000_000_000;
 
-    fn some() -> View {
+    pub fn some() -> View {
         let ago = |hours: u64| NOW - hours * 36_000_000_000;
         let mut items: Vec<Item> = [
             ("Documents\\", 0, 3), ("Downloads\\", 0, 20), ("Pictures\\", 0, 90), ("Holiday plans\\", 0, 400), ("Garden.jpg", 3_400_000, 5), ("Lake in the morning.png", 9_123_000, 26), ("Budget.xlsx", 48_100, 1),
@@ -1009,13 +1127,13 @@ mod tests {
         usual.extend([u("Desktop", Sign::Dock), u("Documents", Sign::Page), u("Downloads", Sign::Down), u("Pictures", Sign::Picture), u("Music", Sign::Note), u("Videos", Sign::Film)]);
         let drives = [Drive { root: "C:\\".into(), name: "System (C:)".into(), free: Some(182 << 30) }, Drive { root: "D:\\".into(), name: "A long name for a disk (D:)".into(), free: Some(1400 << 30) }];
         let mut v = View { size: (W, H), done: true, usual, free: Some(182 << 30), can: (true, false), ..Default::default() };
-        v.side = sidebar(&v.usual, &["D:\\Projects".into()], Some(Path::new("C:\\Users\\Me\\OneDrive")), &drives);
+        v.side = sidebar(&v.usual, &["D:\\Projects".into()], Some(Path::new("C:\\Users\\Me\\OneDrive")), &drives, &[]);
         v.place = Some(Place::Dir(home));
         v.items = items;
         v
     }
 
-    fn many(n: usize) -> View {
+    pub fn many(n: usize) -> View {
         let mut v = some();
         v.items = (0..n).map(|i| item(&format!("file {i}.txt"), i as u64, NOW)).collect();
         v
@@ -1023,9 +1141,11 @@ mod tests {
 
     #[test]
     fn places_do_not_overlap() {
-        for mode in [Mode::Icons, Mode::List] {
+        for (mode, tabs, preview) in Mode::ALL.iter().flat_map(|m| [(m.0, 0, false), (m.0, 3, true), (m.0, panes::MOST_TABS, false)]) {
             for (size, find) in [((W, H), ""), (LEAST, ""), (LEAST, "x"), ((1900.0, 1000.0), "x")] {
                 let mut v = many(500);
+                v.tabs.resize_with(tabs, Default::default);
+                v.prefs.preview = preview;
                 (v.mode, v.size) = (mode, size);
                 v.find.put(find);
                 v.crumbs = ["Home", "one", "two", "three", "four", "five", "six"].map(|n| Crumb { name: n.into(), to: Place::Apps, dir: true, w: 60.0 }).into();
@@ -1034,7 +1154,7 @@ mod tests {
                     assert!(r.left >= 0.0 && r.right <= size.0 && r.top >= 0.0 && r.bottom <= size.1 && r.right > r.left, "{a:?} {r:?} {size:?}");
                     assert_eq!(v.zone_at((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0).is_some(), true);
                     for (b, q) in &z[i + 1..] {
-                        let inside = (*a, *b) == (Zone::Clear, Zone::Find);
+                        let inside = (*a, *b) == (Zone::Clear, Zone::Find) || matches!((a, b), (Zone::TabClose(i), Zone::Tab(k)) if i == k);
                         assert!(inside || !meet(r, q), "{a:?} {b:?} {mode:?} {size:?}");
                     }
                 }
@@ -1133,7 +1253,7 @@ mod tests {
     #[test]
     fn arrow_keys_go_through_the_lines() {
         let mut v = many(10);
-        v.size.0 = SIDE + 4.0 * CELL.0 + 2.0 * PAD; // four in a line
+        v.size.0 = SIDE + 4.0 * (v.prefs.icon + 48.0) + 2.0 * PAD;
         assert_eq!(v.grid().cols, 4);
         assert_eq!((v.step(1, 0), v.step(0, -1)), (Some(0), Some(9)), "nothing is chosen yet");
         let mut from = |i: usize, dx, dy| { let v = &mut v; v.chosen.click(&v.items, i, false, false); v.step(dx, dy).unwrap() };
@@ -1193,11 +1313,11 @@ mod tests {
         let g = Gfx::new().unwrap();
         g.use_font("Inter");
         let pics = Pics::new(HWND::default(), 0);
-        let mut states: Vec<View> = (0..8).map(|_| some()).collect();
+        let mut states: Vec<View> = (0..12).map(|_| some()).collect();
         let s = 1.25;
-        for m in [Mode::Icons, Mode::List] {
+        for m in [Mode::Icons, Mode::List, Mode::Gallery] {
             for (i, wide, high) in [(4, 1.0, 0.66), (5, 1.0, 0.56), (13, 0.5, 1.0)] {
-                let n = picture_size(m, s);
+                let n = View { mode: m, ..Default::default() }.picture_size(s);
                 let size = |k: f32| (n as f32 * k) as u32;
                 let hills = Pic::made(size(wide), size(high), |x, y| if y > 0.55 + 0.1 * (x * 7.0).sin() { [0.25, 0.5 - 0.2 * y, 0.3] } else { [0.45 + 0.4 * y, 0.7, 0.95] });
                 pics.put(&pics::wishes(states[0].dir(), &states[0].items[i], n)[0], hills);
@@ -1237,6 +1357,33 @@ mod tests {
         states[7].items.clear();
         states[7].trouble = Some(Trouble::Denied);
         states[7].drop = Some(Zone::Blank);
+        let hills = |w: u32, h: u32| Pic::made(w, h, |x, y| if y > 0.55 + 0.1 * (x * 7.0).sin() { [0.25, 0.5 - 0.2 * y, 0.3] } else { [0.45 + 0.4 * y, 0.7, 0.95] });
+        for v in &mut states[8..10] {
+            v.mode = Mode::Columns;
+            v.chosen.click(&some().items, 2, false, false);
+            v.follow_choice();
+            if let Some(n) = &mut v.next {
+                (n.items, n.done) = (some().items, true);
+            }
+        }
+        states[9].advance();
+        states[9].chosen.click(&some().items, 4, false, false);
+        for v in &mut states[9..12] {
+            v.add_tab();
+            v.place = Some(Place::Dir("D:\\Projects\\Website".into()));
+            v.turn_to_tab(0);
+        }
+        states[10].mode = Mode::Gallery;
+        states[10].chosen.click(&some().items, 5, false, false);
+        states[11].mode = Mode::List;
+        states[11].prefs.preview = true;
+        states[11].chosen.click(&some().items, 13, false, false);
+        for v in &mut states[9..12] {
+            v.reveal();
+            let (it, n) = v.large(s).unwrap();
+            let (wide, high) = if it.name() == "tall.jpg" { (n / 2, n) } else { (n, n * 6 / 10) };
+            pics.put(&pics::large_wishes(v.dir(), it, n)[0], hills(wide as u32, high as u32));
+        }
         let (w, h) = ((W * s) as i32 + 16, (H * s) as i32 + 16);
         let all = states.len() as i32;
         let pic = g

@@ -4,6 +4,8 @@ The version is in `Cargo.toml` and `signin/Cargo.toml`, and a release has the ta
 
 ## Unreleased
 
+- Files has columns and a gallery, tabs, and a preview of the chosen file at the side. Desktop Settings > Files has the view and the folder of new windows, the size of the icons, the path bar, hidden files and what the sidebar shows, and open windows follow at once.
+- The names of chosen files in Files can be read with every accent colour. On the neutral one they were white on light grey.
 - Every option has a switch in Desktop Settings now, also the menu bar, the Dock and search themselves. There is a search box at the top, and Reset This Page at the top right of a page that was changed.
 - Ready-made looks under Appearance: Usual, Clear, Frosted, Dark and Compact. My Own, as Before brings your own look back while the window is open.
 - Settings File... at the bottom saves a copy of all settings, or takes them from one, for example for another PC.

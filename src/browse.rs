@@ -10,9 +10,11 @@ use crate::{
     icons,
     menu::{At, Item as Entry},
     own::{self, FILES, Frame, Inside},
+    panes::{MOST_TABS, SMALL},
     pace::Pace,
     peek::Peek,
-    pics::{Pics, is_image, wishes},
+    pics::{Pics, is_image, large_wishes, wishes},
+    settings,
     win::*,
 };
 use std::{
@@ -39,6 +41,8 @@ const IMAGE: u32 = WM_APP + 23;
 const DRIVES: u32 = WM_APP + 24;
 const TICK: u32 = WM_APP + 25; // the folder is scrolling
 const DONE: u32 = WM_APP + 26; // what was asked for was done, or not
+const AHEAD: u32 = WM_APP + 27;
+const AHEAD_CHANGED: u32 = WM_APP + 28;
 // timers
 const NOTE: usize = 1;
 const AGAIN: usize = 2;
@@ -46,6 +50,7 @@ const SEARCH: usize = 3;
 const BAND: usize = 4;
 const DRAW: usize = 5;
 const STICKS: usize = 6;
+const AHEAD_AGAIN: usize = 7;
 
 /// What the mouse holds down.
 #[derive(Clone, Default)]
@@ -71,7 +76,10 @@ struct Browse {
     pics: Pics,
     reader: Reader,
     watch: RefCell<Option<Watch>>,
-    history: RefCell<History>,
+    ahead: Reader,
+    ahead_watch: RefCell<Option<Watch>>,
+    drives: RefCell<Vec<Drive>>,
+    last: Cell<Option<Zone>>,
     then: RefCell<Option<Then>>,
     undo: RefCell<Vec<Undo>>,
     work: Cell<u32>,    // how much Windows is still doing for us
@@ -98,7 +106,6 @@ struct Browse {
 struct Past {
     mode: Mode,
     sort: Sort,
-    hidden: bool,
     size: (f32, f32),
 }
 
@@ -108,14 +115,13 @@ impl Past {
         let of = |k: &str| c.s(k, "").to_lowercase();
         let by = [By::Name, By::Date, By::Size, By::Kind].into_iter().find(|b| format!("{b:?}").to_lowercase() == of("window.sort")).unwrap_or_default();
         Self {
-            mode: if of("window.view") == "list" { Mode::List } else { Mode::Icons },
+            mode: Mode::named(&of("window.view")).unwrap_or_default(),
             sort: Sort { by, down: c.b("window.down", false) },
-            hidden: c.b("window.hidden", false),
             size: (c.n("window.width", W, LEAST.0, 4000.0), c.n("window.height", H, LEAST.1, 3000.0)),
         }
     }
     fn write(&self) -> String {
-        format!("[window]\nview = \"{:?}\"\nsort = \"{:?}\"\ndown = {}\nhidden = {}\nwidth = {:.0}\nheight = {:.0}\n", self.mode, self.sort.by, self.sort.down, self.hidden, self.size.0, self.size.1)
+        format!("[window]\nview = \"{:?}\"\nsort = \"{:?}\"\ndown = {}\nwidth = {:.0}\nheight = {:.0}\n", self.mode, self.sort.by, self.sort.down, self.size.0, self.size.1)
     }
 }
 
@@ -130,6 +136,13 @@ fn added() -> std::io::Result<Vec<PathBuf>> {
     Ok(cfg::text_if_there(&added_file())?.unwrap_or_default().lines().filter(|l| !l.trim().is_empty()).map(Into::into).collect())
 }
 
+fn start_place() -> Place {
+    let name = app().cfg().s("files.start", "home");
+    let all = usual();
+    let found = all.iter().find(|u| u.0.eq_ignore_ascii_case(&name)).or(all.first());
+    Place::Dir(found.map_or_else(|| "C:\\".into(), |u| u.2.clone()))
+}
+
 fn down(k: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(k.0 as i32) < 0 }
 }
@@ -141,19 +154,36 @@ impl Inside for Browse {
 
     fn render(&self) -> Result<()> {
         let a = app();
-        {
+        let opened = {
             let mut v = self.view.borrow_mut();
+            let opened = v.follow_choice();
+            v.reveal();
             let way = v.way();
             if way.len() != v.crumbs.len() || way.iter().zip(&v.crumbs).any(|(w, c)| w.1 != c.to || w.0 != c.name) {
                 v.crumbs = measure(&a.gfx, way);
             }
+            opened
+        };
+        if let Some(p) = opened {
+            self.read_ahead(p, false);
         }
         let v = self.view.borrow();
-        let n = picture_size(v.mode, a.scale);
+        if v.next.is_none() {
+            *self.ahead_watch.borrow_mut() = None;
+        }
+        let n = v.picture_size(a.scale);
         // What one sees comes first, then the page before and the one after it.
         let (seen, near) = (v.seen(), v.near());
         let around = seen.clone().chain(seen.end..near.end).chain(near.start..seen.start);
-        self.pics.near(around.filter_map(|i| v.items.get(i)).flat_map(|i| wishes(v.dir(), i, n)).collect());
+        let mut all: Vec<_> = around.filter_map(|i| v.items.get(i)).flat_map(|i| wishes(v.dir(), i, n)).collect();
+        if let Some((i, n)) = v.large(a.scale) {
+            all.splice(0..0, large_wishes(v.dir(), i, n).into_iter().rev());
+        }
+        let small = (SMALL * a.scale).ceil() as i32;
+        for p in v.before.iter().chain(&v.next) {
+            all.extend(p.items[p.seen(v.page())].iter().flat_map(|i| wishes(Some(&p.place), i, small)));
+        }
+        self.pics.near(all);
         self.frame.surf().draw(|rt| paint(&Look { g: &a.gfx, rt, s: a.scale, light: a.light(), active: self.frame.active.get(), solid: self.frame.solid.get(), now: now() }, &v, &self.pics))?;
         drop(v);
         self.frame.present()
@@ -163,7 +193,26 @@ impl Inside for Browse {
         y < 52.0 && self.view.borrow().zone_at(x, y).is_none()
     }
 
+    fn settings(&self) {
+        let now = Prefs::of(&app().cfg());
+        let was = std::mem::replace(&mut self.view.borrow_mut().prefs, now.clone());
+        if was.not_in_sidebar != now.not_in_sidebar {
+            self.sidebar();
+        }
+        if was.icon != now.icon {
+            self.pics.clear();
+        }
+        if was.hidden != now.hidden {
+            self.read_all_again();
+        }
+        self.view.borrow_mut().hold();
+        let _ = self.show();
+    }
+
     fn front(&self) {
+        if app().cfg().is_out_of_date() {
+            own::read_settings(self);
+        }
         let _ = self.render();
         // A stick is not watched, and a folder may have changed while the window was minimised.
         let folder = self.view.borrow().find.is_empty();
@@ -221,14 +270,14 @@ impl Browse {
     fn go(&self, to: Place) {
         let now = self.spot();
         if let Some(n) = now.filter(|n| n.place != to) {
-            self.history.borrow_mut().leave(n);
+            self.view.borrow_mut().history.leave(n);
         }
         self.enter(to, vec![], None);
     }
 
     fn back(&self, forward: bool) {
         let Some(now) = self.spot() else { return };
-        let next = self.history.borrow_mut().step(now, forward);
+        let next = self.view.borrow_mut().history.step(now, forward);
         if let Some(s) = next {
             self.enter(s.place, s.chosen, Some(s.scroll));
         }
@@ -236,10 +285,14 @@ impl Browse {
 
     /// To the folder around this one, where this one is chosen.
     fn up(&self) {
+        let parents = self.view.borrow().before.len();
+        if parents > 0 {
+            return self.out_to(parents - 1);
+        }
         let Some(now) = self.spot() else { return };
         if let Some(up) = now.place.up() {
             let one = now.place.dir().and_then(Path::file_name).map(Into::into);
-            self.history.borrow_mut().leave(now);
+            self.view.borrow_mut().history.leave(now);
             self.enter(up, one.into_iter().collect(), None);
         }
     }
@@ -249,21 +302,128 @@ impl Browse {
             let mut v = self.view.borrow_mut();
             (v.items, v.done, v.trouble, v.scroll) = (vec![], false, None, 0.0);
             v.chosen.clear();
+            v.only_this_folder();
             v.find = Default::default();
             (v.finding, v.edit, v.band, v.free) = (false, None, None, None);
-            v.place = Some(to.clone());
-            v.can = (self.history.borrow().can(false), self.history.borrow().can(true));
+            v.place = Some(to);
         }
-        let _ = unsafe { SetWindowTextW(self.hwnd(), &HSTRING::from(to.name())) };
-        self.close_peek();
-        self.pace.set(false);
-        self.goal.set(0.0);
-        *self.press.borrow_mut() = None;
-        *self.watch.borrow_mut() = None;
+        self.arrive();
         *self.then.borrow_mut() = Some(Then { choose, scroll, rename: false });
         self.read(false);
         self.free();
         let _ = self.render();
+    }
+
+    fn arrive(&self) {
+        let name = {
+            let mut v = self.view.borrow_mut();
+            v.can = (v.history.can(false), v.history.can(true));
+            v.hold();
+            self.goal.set(v.scroll);
+            v.place.as_ref().map_or(String::new(), Place::name)
+        };
+        let _ = unsafe { SetWindowTextW(self.hwnd(), &HSTRING::from(name)) };
+        self.close_peek();
+        self.pace.set(false);
+        *self.press.borrow_mut() = None;
+        *self.watch.borrow_mut() = None;
+        *self.then.borrow_mut() = None;
+    }
+
+    fn read_ahead(&self, p: PathBuf, quiet: bool) {
+        let v = self.view.borrow();
+        self.ahead.ask(Ask { place: Place::Dir(p), find: String::new(), hidden: v.prefs.hidden, sort: v.sort, quiet });
+    }
+
+    fn read_all_again(&self) {
+        self.read(true);
+        let next = self.view.borrow().next.as_ref().map(|n| n.place.clone());
+        if let Some(p) = next {
+            self.read_ahead(p, true);
+        }
+    }
+
+    fn arrived_ahead(&self, l: List) {
+        if l.turn != self.ahead.now() {
+            return;
+        }
+        if let Some(n) = &mut self.view.borrow_mut().next {
+            (n.items, n.done, n.trouble) = (l.items, l.done, l.trouble);
+        }
+        if l.done {
+            *self.ahead_watch.borrow_mut() = l.watch;
+        }
+        let _ = self.render();
+    }
+
+    fn show_again(&self) {
+        self.arrive();
+        self.read_all_again();
+        self.free();
+        let _ = self.render();
+    }
+
+    fn into_next(&self, choose_first: bool) {
+        {
+            let v = &mut *self.view.borrow_mut();
+            if !v.advance() {
+                return;
+            }
+            if choose_first {
+                v.chosen.click(&v.items, 0, false, false);
+            }
+        }
+        self.show_again();
+    }
+
+    fn out_to(&self, k: usize) {
+        if self.view.borrow_mut().retreat(k) {
+            self.show_again();
+        }
+    }
+
+    fn pressed_zone(&self, x: f32, y: f32) -> Option<Zone> {
+        let z = self.view.borrow().zone_at(x, y);
+        let Some(Zone::Pane(k, i)) = z else { return z };
+        if k < self.view.borrow().before.len() { self.out_to(k) } else { self.into_next(false) }
+        Some(i.map_or(Zone::Blank, Zone::Item))
+    }
+
+    fn new_tab(&self, to: Place) {
+        self.renamed(false);
+        let room = self.view.borrow_mut().add_tab();
+        if room { self.enter(to, vec![], None) } else { self.say(&format!("Not more than {MOST_TABS} tabs.")) }
+    }
+
+    fn turn_to_tab(&self, i: usize) {
+        self.renamed(false);
+        self.view.borrow_mut().turn_to_tab(i);
+        self.show_again();
+    }
+
+    fn next_tab(&self, back: bool) {
+        let (now, n) = (self.view.borrow().tab, self.view.borrow().tabs.len());
+        if n > 1 {
+            self.turn_to_tab((now + if back { n - 1 } else { 1 }) % n);
+        }
+    }
+
+    fn close_tab(self: &Rc<Self>, i: usize) {
+        self.renamed(false);
+        let closed = self.view.borrow_mut().close_tab(i);
+        if closed { self.show_again() } else { self.run(Zone::Close) }
+    }
+
+    fn open_beside(&self, p: PathBuf) {
+        let tabs = self.view.borrow().prefs.tabs;
+        if tabs { self.new_tab(Place::Dir(p)) } else { window(Some(&p)) }
+    }
+
+    fn prefer(&self, key: &str, on: bool) {
+        match cfg::set("files", key, if on { "true" } else { "false" }) {
+            Ok(()) => own::read_settings(self),
+            Err(_) => self.say("The settings file cannot be written right now."),
+        }
     }
 
     /// Reads the folder, or searches in it. `quiet` leaves what is shown until all is there.
@@ -273,7 +433,7 @@ impl Browse {
         self.asked.set(true);
         self.stale.set(false);
         self.read.set(Instant::now());
-        self.reader.ask(Ask { place, find: v.find.text(), hidden: v.hidden, sort: v.sort, quiet });
+        self.reader.ask(Ask { place, find: v.find.text(), hidden: v.prefs.hidden, sort: v.sort, quiet });
     }
 
     /// Something happened in the folder. A large one that changes all the time is not read all the time.
@@ -358,10 +518,10 @@ impl Browse {
         });
     }
 
-    fn sidebar(&self, all: &[Drive]) {
+    fn sidebar(&self) {
         let cloud = known(&FOLDERID_SkyDrive);
         let mut v = self.view.borrow_mut();
-        v.side = sidebar(&v.usual, &added().unwrap_or_default(), cloud.as_deref(), all);
+        v.side = sidebar(&v.usual, &added().unwrap_or_default(), cloud.as_deref(), &self.drives.borrow(), &v.prefs.not_in_sidebar);
         v.hover = None;
         v.hold();
         drop(v);
@@ -372,7 +532,7 @@ impl Browse {
     fn free(&self) {
         let mut v = self.view.borrow_mut();
         let root = v.dir().and_then(|d| d.ancestors().last()).map(Path::to_path_buf);
-        v.free = root.and_then(|r| v.side.iter().find(|l| l.free.is_some() && matches!(&l.to, Some(Place::Dir(d)) if same(d, &r))).and_then(|l| l.free));
+        v.free = root.and_then(|r| self.drives.borrow().iter().find(|d| same(&d.root, &r))?.free);
     }
 
     fn set_mode(&self, m: Mode) {
@@ -381,6 +541,8 @@ impl Browse {
             return;
         }
         let first = v.chosen.at(&v.items).unwrap_or(v.seen().start);
+        v.only_this_folder();
+        v.revealed_for = Default::default();
         v.mode = m;
         v.scroll = 0.0;
         v.scroll = v.reach(first);
@@ -396,8 +558,11 @@ impl Browse {
             let mut v = self.view.borrow_mut();
             // Dates and sizes are more useful from the top.
             v.sort = if v.sort.by == by { Sort { by, down: !v.sort.down } } else { Sort { by, down: matches!(by, By::Date | By::Size) } };
-            let s = v.sort;
-            arrange(&mut v.items, s);
+            let v = &mut *v;
+            arrange(&mut v.items, v.sort);
+            for p in v.before.iter_mut().chain(&mut v.next) {
+                arrange(&mut p.items, v.sort);
+            }
         }
         if self.asked.get() {
             self.read(true); // what is still on its way would come in the old order
@@ -407,16 +572,24 @@ impl Browse {
     }
 
     fn toggle_hidden(&self) {
-        self.view.borrow_mut().hidden ^= true;
-        self.keep_look();
-        self.read(true);
-        let on = self.view.borrow().hidden;
+        let on = !self.view.borrow().prefs.hidden;
+        self.prefer("hidden", on);
         self.say(if on { "Hidden files are shown." } else { "Hidden files are not shown." });
+    }
+
+    fn toggle_path_bar(&self) {
+        let on = !self.view.borrow().prefs.path_bar;
+        self.prefer("path_bar", on);
+    }
+
+    fn toggle_preview(&self) {
+        let on = !self.view.borrow().prefs.preview;
+        self.prefer("preview", on);
     }
 
     fn keep_look(&self) {
         let v = self.view.borrow();
-        let _ = std::fs::write(past_file(), Past { mode: v.mode, sort: v.sort, hidden: v.hidden, size: v.size }.write());
+        let _ = std::fs::write(past_file(), Past { mode: v.mode, sort: v.sort, size: v.size }.write());
     }
 
     /// Scrolls there on a short, soft way.
@@ -466,8 +639,9 @@ impl Browse {
         }
         let (dirs, files): (Vec<_>, Vec<_>) = picked.iter().partition(|i| i.dir);
         match &dirs[..] {
+            [_] if files.is_empty() && self.view.borrow().next.is_some() => return self.into_next(true),
             [one] if files.is_empty() => return self.go(Place::Dir(dir.join(&one.rel))),
-            all => all.iter().for_each(|d| window(Some(&dir.join(&d.rel)))),
+            all => all.iter().for_each(|d| self.open_beside(dir.join(&d.rel))),
         }
         if !files.is_empty() {
             deeds::open(files.iter().map(|f| dir.join(&f.rel)).collect());
@@ -639,8 +813,7 @@ impl Browse {
             all.push(p.into());
         }
         let _ = std::fs::write(added_file(), all.iter().map(|p| format!("{}\n", p.display())).collect::<String>());
-        let drives: Vec<Drive> = self.view.borrow().side.iter().filter_map(|l| Some(Drive { root: l.to.as_ref().filter(|_| l.free.is_some())?.dir()?.into(), name: l.name.clone(), free: l.free })).collect();
-        self.sidebar(&drives);
+        self.sidebar();
         let _ = self.render();
     }
 
@@ -656,12 +829,27 @@ impl Browse {
         let mut m = vec![];
         match z {
             Some(Zone::Side(i)) => {
-                let Some(Line { to: Some(Place::Dir(p)), own, .. }) = v.side.get(i).cloned() else { return };
-                let (q, me) = (p.clone(), self.clone());
-                m.push(Entry::new("Open in New Window", move || window(Some(&q))));
-                if own {
-                    m.push(Entry::new("Remove from Sidebar", move || me.favourite(&p, false)));
+                let Some(line) = v.side.get(i).cloned() else { return };
+                let me = self.clone();
+                if let Some(Place::Dir(p)) = &line.to {
+                    let (tab, other) = (p.clone(), p.clone());
+                    if v.prefs.tabs {
+                        let me = self.clone();
+                        m.push(Entry::new("Open in New Tab", move || me.new_tab(Place::Dir(tab.clone()))));
+                    }
+                    m.push(Entry::new("Open in New Window", move || window(Some(&other))));
+                    m.push(Entry::line());
                 }
+                let hidden = crate::game::turned(v.prefs.not_in_sidebar.clone(), &line.key());
+                match line.to {
+                    Some(Place::Dir(p)) if line.own => m.push(Entry::new("Remove from Sidebar", move || me.favourite(&p, false))),
+                    _ => m.push(Entry::new("Hide from Sidebar", move || {
+                        if cfg::set("files", "sidebar_hide", &cfg::written(&hidden)).is_ok() {
+                            own::read_settings(&*me);
+                        }
+                    })),
+                }
+                m.push(Entry::new("Choose What Is Here...", || settings::open(settings::FILES)));
             }
             Some(Zone::Item(_)) if v.dir().is_none() => m.push(e("Open", "Enter", |me| me.open())),
             Some(Zone::Item(_)) => {
@@ -672,6 +860,9 @@ impl Browse {
                     m.push(e("Open in Preview", "", |me| if let Some(t) = me.picked().first() { preview(&t.path) }));
                 }
                 if one.is_some_and(|i| i.dir) {
+                    if v.prefs.tabs {
+                        m.push(e("Open in New Tab", "", |me| if let Some(t) = me.picked().first() { me.new_tab(Place::Dir(t.path.clone())) }));
+                    }
                     m.push(e("Open in New Window", "", |me| if let Some(t) = me.picked().first() { window(Some(&t.path)) }));
                     m.push(e("Add to Sidebar", "", |me| if let Some(t) = me.picked().first() { me.favourite(&t.path, true) }));
                 }
@@ -704,7 +895,10 @@ impl Browse {
                     m.push(e(&format!("Undo {}", u.name), "Ctrl+Z", |me| me.take_back()));
                 }
                 m.push(Entry::line());
-                m.push(e("Show Hidden Files", "Ctrl+H", |me| me.toggle_hidden()).check(v.hidden));
+                m.push(e("Show Hidden Files", "Ctrl+H", |me| me.toggle_hidden()).check(v.prefs.hidden));
+                m.push(e("Show Preview", "Ctrl+Shift+P", |me| me.toggle_preview()).check(v.prefs.preview));
+                m.push(e("Show Path Bar", "", |me| me.toggle_path_bar()).check(v.prefs.path_bar));
+                m.push(Entry::new("Files Settings...", || settings::open(settings::FILES)));
                 m.push(Entry::line());
                 m.push(e("Open in File Explorer", "", |me| if let Some(d) = me.dir() { deeds::open(vec![d]) }));
                 m.push(e("Properties", "", |me| if let Some(d) = me.dir() { deeds::properties(me.hwnd(), &d) }));
@@ -832,7 +1026,10 @@ impl Browse {
                     self.go(c.to);
                 }
             }
-            Zone::Find | Zone::Item(_) | Zone::Blank | Zone::Thumb => {}
+            Zone::Tab(i) => self.turn_to_tab(i),
+            Zone::TabClose(i) => self.close_tab(i),
+            Zone::NewTab => self.new_tab(start_place()),
+            Zone::Find | Zone::Item(_) | Zone::Pane(..) | Zone::Blank | Zone::Thumb => {}
         }
     }
 
@@ -862,6 +1059,7 @@ impl Browse {
             let mut v = self.view.borrow_mut();
             (v.items, v.done, v.trouble, v.scroll) = (vec![], false, None, 0.0);
             v.chosen.clear();
+            v.only_this_folder();
         }
         self.pace.set(false);
         self.goal.set(0.0);
@@ -959,6 +1157,16 @@ impl Browse {
         ((r.len() / v.grid().cols) as i32 - 2).max(1)
     }
 
+    fn sideways(&self, right: bool, shift: bool) {
+        let (mode, parents) = (self.view.borrow().mode, self.view.borrow().before.len());
+        match mode {
+            Mode::Columns if right => self.into_next(true),
+            Mode::Columns if parents > 0 => self.out_to(parents - 1),
+            Mode::Icons | Mode::Gallery => self.arrow(if right { 1 } else { -1 }, 0, shift),
+            _ => {}
+        }
+    }
+
     /// A key that is held down moves on or writes on, but it does not open or change files again and again.
     fn repeats(&self, k: VIRTUAL_KEY) -> bool {
         let v = self.view.borrow();
@@ -973,7 +1181,6 @@ impl Browse {
         if self.view.borrow().finding && self.key_in_search(k, ctrl, shift) {
             return true;
         }
-        let list = self.view.borrow().mode == Mode::List;
         match k {
             VK_LEFT if alt => self.back(false),
             VK_RIGHT if alt => self.back(true),
@@ -982,8 +1189,8 @@ impl Browse {
             VK_BACK => self.back(false),
             VK_RETURN => self.open(),
             VK_DOWN if ctrl => self.open(),
-            VK_LEFT if !list => self.arrow(-1, 0, shift),
-            VK_RIGHT if !list => self.arrow(1, 0, shift),
+            VK_LEFT | VK_RIGHT => self.sideways(k == VK_RIGHT, shift),
+            VK_TAB if ctrl => self.next_tab(shift),
             VK_UP => self.arrow(0, -1, shift),
             VK_DOWN => self.arrow(0, 1, shift),
             VK_PRIOR => self.arrow(0, -self.page(), shift),
@@ -1029,9 +1236,19 @@ impl Browse {
             VK_F if ctrl => self.search(true),
             VK_H if ctrl => self.toggle_hidden(),
             VK_N if ctrl && !shift => window(self.view.borrow().dir()),
-            VK_W if ctrl => self.run(Zone::Close),
+            VK_W if ctrl => {
+                let tab = self.view.borrow().tab;
+                self.close_tab(tab);
+            }
+            VK_T if ctrl => {
+                let tabs = self.view.borrow().prefs.tabs;
+                if tabs { self.new_tab(start_place()) } else { window(start_place().dir()) }
+            }
+            VK_P if ctrl && shift => self.toggle_preview(),
             VK_1 if ctrl => self.set_mode(Mode::Icons),
             VK_2 if ctrl => self.set_mode(Mode::List),
+            VK_3 if ctrl => self.set_mode(Mode::Columns),
+            VK_4 if ctrl => self.set_mode(Mode::Gallery),
             _ => return false,
         }
         true
@@ -1072,12 +1289,12 @@ impl Browse {
     fn key_in_search(&self, k: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
         match k {
             VK_ESCAPE => self.search(false),
+            VK_W | VK_F | VK_N | VK_H | VK_T | VK_P | VK_TAB | VK_1 | VK_2 | VK_3 | VK_4 if ctrl => return false,
             VK_RETURN | VK_DOWN | VK_TAB => {
                 self.view.borrow_mut().finding = false;
                 let none = self.view.borrow().chosen.len() == 0;
                 if k == VK_DOWN && none { self.arrow(0, 1, false) } else { drop(self.render()) }
             }
-            VK_W | VK_F | VK_N | VK_H | VK_1 | VK_2 if ctrl => return false,
             VK_V if ctrl => {
                 if let Some(t) = deeds::clip_text(self.hwnd()) {
                     self.view.borrow_mut().find.put(t.trim());
@@ -1126,7 +1343,8 @@ impl Browse {
             return;
         }
         self.renamed(false);
-        let z = self.view.borrow().zone_at(x, y);
+        let z = self.pressed_zone(x, y);
+        self.last.set(z);
         if self.view.borrow().finding && z != Some(Zone::Find) {
             self.view.borrow_mut().finding = false;
         }
@@ -1148,7 +1366,7 @@ impl Browse {
                     if !ctrl && !shift {
                         v.chosen.clear();
                     }
-                    p.band = true;
+                    p.band = v.mode != Mode::Gallery;
                 }
                 Some(Zone::Thumb) => p.thumb = Some(v.scroll),
                 Some(Zone::Find) => {
@@ -1169,7 +1387,8 @@ impl Browse {
         let Some(p) = self.press.borrow().clone() else { return };
         if let Some(from) = p.thumb {
             let mut v = self.view.borrow_mut();
-            v.scroll = (from + v.drag_bar(y - p.at.1)).clamp(0.0, v.end());
+            let by = if v.mode == Mode::Gallery { x - p.at.0 } else { y - p.at.1 };
+            v.scroll = (from + v.drag_bar(by)).clamp(0.0, v.end());
             self.pace.set(false);
             self.goal.set(v.scroll);
             drop(v);
@@ -1230,15 +1449,50 @@ impl Browse {
     }
 
     fn wheel(&self, x: f32, by: f32) {
-        let side = {
+        if down(VK_SHIFT) {
+            return self.wheel_across(-by);
+        }
+        let beside = {
             let v = &mut *self.view.borrow_mut();
-            let side = x < SIDE;
-            if side {
+            if x < SIDE {
                 v.side_scroll = (v.side_scroll - by * 60.0).clamp(0.0, v.side_end());
             }
-            side
+            x < SIDE || v.roll_pane(x, -by * 72.0)
         };
-        if side { drop(self.render()) } else { self.scroll_to(self.goal.get() - by * 96.0) }
+        if beside { drop(self.render()) } else { self.scroll_to(self.goal.get() - by * 96.0) }
+    }
+
+    fn wheel_across(&self, by: f32) {
+        let mode = self.view.borrow().mode;
+        match mode {
+            Mode::Columns => {
+                self.view.borrow_mut().push_across(by * 72.0);
+                let _ = self.render();
+            }
+            Mode::Gallery => self.scroll_to(self.goal.get() + by * 96.0),
+            _ => {}
+        }
+    }
+
+    fn middle(self: &Rc<Self>, x: f32, y: f32) {
+        let folder = {
+            let v = self.view.borrow();
+            let z = v.zone_at(x, y);
+            if let Some(Zone::Tab(i) | Zone::TabClose(i)) = z {
+                drop(v);
+                return self.close_tab(i);
+            }
+            match z {
+                Some(Zone::Item(i)) => v.items.get(i).filter(|i| i.dir).and_then(|i| Some(v.dir()?.join(&i.rel))),
+                Some(Zone::Pane(k, Some(i))) => v.pane(k).and_then(|p| p.items.get(i).filter(|i| i.dir).map(|i| p.place.join(&i.rel))),
+                Some(Zone::Side(i)) => v.side.get(i).and_then(|l| l.to.as_ref()?.dir()).map(Into::into),
+                Some(Zone::Crumb(i)) => v.crumbs.get(i).filter(|c| c.dir).and_then(|c| c.to.dir()).map(Into::into),
+                _ => None,
+            }
+        };
+        if let Some(p) = folder {
+            self.open_beside(p);
+        }
     }
 
     /// What is shown and where everything is on the screen, for the tests. Names only when it is a test, with files of its own.
@@ -1248,11 +1502,12 @@ impl Browse {
         let name = |i: usize| if test { v.items[i].name() } else { String::new() };
         let (n, bytes) = self.pics.size();
         let mut t = format!(
-            "place={} items={} done={} trouble={:?} chosen={} view={:?} sort={:?} down={} hidden={} find={} edit={} note={} scroll={:.0} end={:.0} pictures={n} picture_bytes={bytes} active={}\n",
+            "place={} items={} done={} trouble={:?} chosen={} view={:?} sort={:?} down={} hidden={} find={} edit={} tab={}/{} columns={} preview={} note={} scroll={:.0} end={:.0} pictures={n} picture_bytes={bytes} active={}\n",
             v.place.as_ref().filter(|_| test).map_or(String::new(), Place::name),
-            v.items.len(), v.done, v.trouble, v.chosen.len(), v.mode, v.sort.by, v.sort.down, v.hidden,
+            v.items.len(), v.done, v.trouble, v.chosen.len(), v.mode, v.sort.by, v.sort.down, v.prefs.hidden,
             if test { v.find.text() } else { v.find.len().to_string() },
             v.edit.is_some(),
+            v.tab + 1, v.tabs.len().max(1), v.before.len() + 1, v.has_panel(),
             v.note.as_ref().filter(|_| test).map_or("", |n| n),
             v.scroll, v.end(), self.frame.active.get()
         );
@@ -1264,6 +1519,13 @@ impl Browse {
         for i in 0..v.side.len() {
             if let Some(r) = v.place_of(Zone::Side(i)).filter(|_| v.side[i].sign.is_some()) {
                 line(format!("Side({i}) {}", if test && !v.side[i].own { &v.side[i].name } else { "" }), r);
+            }
+        }
+        for (k, p) in (0..v.before.len() + 2).filter_map(|k| Some((k, v.pane(k)?))) {
+            for i in p.seen(v.page()) {
+                if let Some(r) = v.place_of(Zone::Pane(k, Some(i))) {
+                    line(format!("Pane({k},{i}) {}", if test { p.items[i].name() } else { String::new() }), r);
+                }
             }
         }
         for i in v.seen() {
@@ -1287,7 +1549,7 @@ impl Drops for Hand {
             let mut v = me.view.borrow_mut();
             // Near its edge the folder scrolls on.
             let (a, was) = (v.area(), v.scroll);
-            if x > a.left && y > a.top && y < a.bottom {
+            if v.mode != Mode::Gallery && x > a.left && x < a.right && y > a.top && y < a.bottom {
                 let by = if y < a.top + 24.0 { -9.0 } else if y > a.bottom - 24.0 { 9.0 } else { 0.0 };
                 v.scroll = (v.scroll + by).clamp(0.0, v.end());
                 me.goal.set(v.scroll);
@@ -1366,6 +1628,8 @@ impl Win for Shell {
             match m {
                 LIST => me.arrived(*Box::from_raw(l.0 as *mut List)),
                 CHANGED => me.again(),
+                AHEAD => me.arrived_ahead(*Box::from_raw(l.0 as *mut List)),
+                AHEAD_CHANGED => me.timer(AHEAD_AGAIN, 200),
                 IMAGE => {
                     me.pics.image(l);
                     me.soon();
@@ -1376,7 +1640,8 @@ impl Win for Shell {
                 }
                 DONE => me.done(*Box::from_raw(l.0 as *mut Done)),
                 DRIVES => {
-                    me.sidebar(&Box::from_raw(l.0 as *mut Vec<Drive>));
+                    *me.drives.borrow_mut() = *Box::from_raw(l.0 as *mut Vec<Drive>);
+                    me.sidebar();
                     let _ = me.render();
                 }
                 TICK => me.tick(),
@@ -1388,6 +1653,12 @@ impl Win for Shell {
                             let _ = me.render();
                         }
                         AGAIN => me.again(),
+                        AHEAD_AGAIN => {
+                            let next = me.view.borrow().next.as_ref().map(|n| n.place.clone());
+                            if let Some(p) = next {
+                                me.read_ahead(p, true);
+                            }
+                        }
                         STICKS => me.look_at_drives(),
                         DRAW => {
                             me.due.set(false);
@@ -1409,7 +1680,7 @@ impl Win for Shell {
                         return Some(LRESULT(0));
                     }
                     // A file under the mouse looks no different, so it needs no new picture.
-                    let z = me.view.borrow().zone_at(x, y).filter(|z| !matches!(z, Zone::Item(_) | Zone::Blank));
+                    let z = me.view.borrow().zone_at(x, y).filter(|z| !matches!(z, Zone::Item(_) | Zone::Pane(..) | Zone::Blank));
                     let was = std::mem::replace(&mut me.view.borrow_mut().hover, z);
                     if was != z {
                         let _ = me.render();
@@ -1427,7 +1698,7 @@ impl Win for Shell {
                 }
                 WM_LBUTTONDBLCLK => {
                     let (x, y) = at(l);
-                    let z = me.view.borrow().zone_at(x, y);
+                    let z = if me.view.borrow().mode == Mode::Columns { me.last.get() } else { me.view.borrow().zone_at(x, y) };
                     if let (Some(Zone::Item(_)), false, false) = (z, down(VK_CONTROL), down(VK_SHIFT)) {
                         me.open();
                     } else {
@@ -1441,9 +1712,11 @@ impl Win for Shell {
                 WM_RBUTTONDOWN => {
                     me.renamed(false);
                     let (x, y) = at(l);
+                    let z = me.pressed_zone(x, y);
+                    me.last.set(z);
                     {
                         let v = &mut *me.view.borrow_mut();
-                        match v.zone_at(x, y) {
+                        match z {
                             Some(Zone::Item(i)) if !v.items.get(i).is_some_and(|it| v.chosen.has(it)) => v.chosen.click(&v.items, i, false, false),
                             Some(Zone::Blank) => v.chosen.clear(),
                             _ => {}
@@ -1456,7 +1729,8 @@ impl Win for Shell {
                     // The menu is for what is chosen, so the mouse must still be on it.
                     let z = {
                         let v = me.view.borrow();
-                        v.zone_at(x, y).filter(|z| !matches!(z, Zone::Item(i) if !v.chosen.has(&v.items[*i])))
+                        let z = if v.mode == Mode::Columns { me.last.get() } else { v.zone_at(x, y) };
+                        z.filter(|z| !matches!(z, Zone::Item(i) if !v.items.get(*i).is_some_and(|it| v.chosen.has(it))))
                     };
                     me.menu(z, At::Below(p.0 + lo(l), p.1 + hi(l)));
                 }
@@ -1468,6 +1742,11 @@ impl Win for Shell {
                         let _ = me.render();
                     }
                 }
+                WM_MBUTTONUP => {
+                    let (x, y) = at(l);
+                    me.middle(x, y);
+                }
+                WM_MOUSEHWHEEL => me.wheel_across((w.0 >> 16) as i16 as f32 / 120.0),
                 WM_XBUTTONUP => {
                     me.back(w.0 >> 16 == 2);
                     return Some(LRESULT(1));
@@ -1513,12 +1792,17 @@ pub fn run(what: Option<PathBuf>) -> Result<()> {
     let size = (past.size.0.min(room(SM_CXSCREEN) - 40.0).max(LEAST.0), past.size.1.min(room(SM_CYSCREEN) - 120.0).max(LEAST.1));
     let frame = Frame::new(&FILES, size.0, size.1, Some(LEAST))?;
     let h = frame.hwnd;
+    let c = app().cfg();
+    let mode = Mode::named(&c.s("files.view", "last")).unwrap_or(past.mode);
     let me = Rc::new(Browse {
-        view: RefCell::new(View { size: frame.size(), mode: past.mode, sort: past.sort, hidden: past.hidden, usual: usual(), ..Default::default() }),
+        view: RefCell::new(View { size: frame.size(), mode, sort: past.sort, prefs: Prefs::of(&c), usual: usual(), ..Default::default() }),
         pics: Pics::new(h, IMAGE),
         reader: Reader::new(h, LIST, CHANGED),
         watch: Default::default(),
-        history: Default::default(),
+        ahead: Reader::new(h, AHEAD, AHEAD_CHANGED),
+        ahead_watch: Default::default(),
+        drives: Default::default(),
+        last: Default::default(),
         then: Default::default(),
         undo: Default::default(),
         work: Default::default(),
@@ -1542,9 +1826,8 @@ pub fn run(what: Option<PathBuf>) -> Result<()> {
         frame,
     });
     app().tint(&me.frame.glass)?;
-    me.sidebar(&[]);
-    let home = || known(&FOLDERID_Profile).unwrap_or_else(|| "C:\\".into());
-    let what = what.and_then(|w| std::path::absolute(w).ok()).unwrap_or_else(home);
+    me.sidebar();
+    let Some(what) = what.and_then(|w| std::path::absolute(w).ok()).or_else(|| start_place().dir().map(Into::into)) else { return Ok(()) };
     if what.is_file() {
         me.enter(Place::Dir(what.parent().unwrap_or(&what).into()), what.file_name().map(Into::into).into_iter().collect(), None);
     } else {
@@ -1575,11 +1858,14 @@ mod tests {
 
     #[test]
     fn the_look_is_remembered() {
-        let p = Past { mode: Mode::List, sort: Sort { by: By::Size, down: true }, hidden: true, size: (900.0, 500.0) };
+        let p = Past { mode: Mode::List, sort: Sort { by: By::Size, down: true }, size: (900.0, 500.0) };
         let q = Past::read(&p.write());
-        assert_eq!((q.mode, q.sort, q.hidden, q.size), (p.mode, p.sort, p.hidden, p.size));
+        assert_eq!((q.mode, q.sort, q.size), (p.mode, p.sort, p.size));
         let n = Past::read("");
-        assert_eq!((n.mode, n.sort, n.hidden, n.size), (Mode::Icons, Sort::default(), false, (W, H)));
+        assert_eq!((n.mode, n.sort, n.size), (Mode::Icons, Sort::default(), (W, H)));
+        for m in Mode::ALL {
+            assert_eq!(Past::read(&Past { mode: m.0, ..Past::read("") }.write()).mode, m.0);
+        }
         assert_eq!(Past::read("[window]\nwidth = 3\nheight = \"x\"\nview = \"?\"").size, (LEAST.0, H));
     }
 }

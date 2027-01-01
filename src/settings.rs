@@ -39,6 +39,7 @@ pub const WALLPAPER: usize = 2;
 pub const DOCK: usize = 4;
 pub const BAR: usize = 6;
 pub const ISLAND: usize = 7;
+pub const FILES: usize = 9;
 
 struct Slide {
     from: f32,
@@ -63,6 +64,7 @@ enum Kind {
     /// Programs, chosen from the ones that are running.
     Programs,
     Folders,
+    Several(&'static [(&'static str, &'static str)]),
     Ready,
 }
 use Kind::*;
@@ -117,7 +119,7 @@ fn wait(v: f32) -> String {
 
 const LOOKS: [(&str, &str); 3] = [("auto", "Like Windows"), ("light", "Light"), ("dark", "Dark")];
 
-static PAGES: [Page; 12] = [
+static PAGES: [Page; 13] = [
     Page {
         name: "Appearance",
         sign: Sign::Halves,
@@ -271,6 +273,25 @@ static PAGES: [Page; 12] = [
                 Row { key: "search.clipboard", label: "Remember what I copied", note: "In memory only, for 8 hours. Not what password managers mark as private", kind: Switch(false), needs: "search.enabled" },
                 Row { key: "search.clipboard_hotkey", label: "Show what I copied", note: "", kind: Pick("alt+shift+v", &[("alt+shift+v", "Alt + Shift + V"), ("ctrl+alt+v", "Ctrl + Alt + V"), ("", "None")]), needs: "search.clipboard" },
             ],
+        ],
+    },
+    Page {
+        name: "Files",
+        sign: Sign::Folder,
+        colour: [0.20, 0.60, 0.95],
+        groups: &[
+            &[
+                row("files.view", "New windows open as", Pick("last", &[("last", "The last one was"), ("icons", "Icons"), ("list", "List"), ("columns", "Columns"), ("gallery", "Gallery")])),
+                row("files.start", "New windows show", Pick("home", &[("home", "Home"), ("desktop", "Desktop"), ("documents", "Documents"), ("downloads", "Downloads")])),
+                row("files.icon_size", "Size of the icons", slide(32.0, 160.0, 8.0, 64.0, ("Small", "Large"), plain)),
+            ],
+            &[
+                noted("Ctrl+T for a new one. Without them, a new window opens", row("files.tabs", "Open folders in tabs", Switch(true))),
+                noted("Ctrl+Shift+P", row("files.preview", "Preview at the side", Switch(false))),
+                noted("The way to the folder, at the bottom. Click a part to go there", row("files.path_bar", "Path bar", Switch(true))),
+                noted("Ctrl+H", row("files.hidden", "Show hidden files", Switch(false))),
+            ],
+            &[noted("Folders you added stay until you remove them", row("files.sidebar_hide", "Sidebar shows", Several(&crate::folder::SIDEBAR_LINES)))],
         ],
     },
     Page {
@@ -707,6 +728,19 @@ impl Settings {
         let _ = app().menu().show(at, items);
     }
 
+    fn several(self: &Rc<Self>, key: &'static str, all: &'static [(&'static str, &'static str)], at: At) {
+        let hidden = game::names(&app().cfg().s(key, ""));
+        let one = |(word, name): &(&'static str, &str)| {
+            let (me, word) = (self.clone(), *word);
+            Item::new(name, move || {
+                me.save(key, &game::turned(game::names(&app().cfg().s(key, "")), word));
+                me.several(key, all, at);
+            })
+            .check(!hidden.iter().any(|h| h == word))
+        };
+        let _ = app().menu().show(at, all.iter().map(one).collect());
+    }
+
     fn ready_looks(self: &Rc<Self>, at: At) {
         let c = app().cfg();
         let now = sets::now(&c);
@@ -811,6 +845,7 @@ impl Settings {
                         self.programs(row.key, game::choices(&chosen), below(r.right - 236.0, r.bottom - 6.0));
                     }
                     Folders => self.folders(row.key, below(r.right - 236.0, r.bottom - 6.0)),
+                    Several(all) => self.several(row.key, all, below(r.right - 196.0, r.bottom - 6.0)),
                     Ready => self.ready_looks(below(r.right - 196.0, r.bottom - 6.0)),
                     _ => {}
                 }
@@ -1059,13 +1094,21 @@ impl Settings {
                         text(rt, &small, q.ends.0, big(rect(x0, ty + 10.0, end, ty + 28.0)), soft, Align::Left);
                         text(rt, &small, q.ends.1, big(rect(x0, ty + 10.0, end, ty + 28.0)), soft, Align::Right);
                     }
-                    Pick(..) | Programs | Folders | Ready => {
+                    Pick(..) | Programs | Folders | Several(_) | Ready => {
                         let now = c.s(row.key, if let Pick(usual, _) = &row.kind { usual } else { "" });
                         let count = game::names(&now).len();
                         let folders: Vec<&str> = now.split(',').map(str::trim).filter(|n| !n.is_empty()).collect();
                         let shown = match &row.kind {
                             Pick(_, all) => all.iter().find(|p| p.0 == now).map_or(now.clone(), |p| p.1.into()),
                             Ready => sets::now(&c).map_or("My own", |i| sets::LOOKS[i].0).into(),
+                            Several(all) => {
+                                let hidden = game::names(&now);
+                                match all.iter().filter(|a| !hidden.iter().any(|h| h == a.0)).count() {
+                                    0 => "Nothing".into(),
+                                    n if n == all.len() => "Everything".into(),
+                                    n => format!("{n} of {}", all.len()),
+                                }
+                            }
                             Folders if !folders.is_empty() => {
                                 under = folders.join(", ");
                                 format!("{} folder{}", folders.len(), if folders.len() == 1 { "" } else { "s" })
@@ -1109,7 +1152,7 @@ impl Settings {
                     Switch(u) => format!("{}={}", list[i].0.key, c.b(list[i].0.key, *u)),
                     Slide(q) => format!("{}={}", list[i].0.key, number(self.number(i, list[i].0, q))),
                     Pick(u, _) => format!("{}={}", list[i].0.key, c.s(list[i].0.key, u)),
-                    Programs | Folders => format!("{}={}", list[i].0.key, c.s(list[i].0.key, "")),
+                    Programs | Folders | Several(_) => format!("{}={}", list[i].0.key, c.s(list[i].0.key, "")),
                     Ready => format!("ready={}", sets::now(&c).map_or("", |i| sets::LOOKS[i].0)),
                     _ => String::new(),
                 },
@@ -1316,7 +1359,7 @@ mod tests {
 
     #[test]
     fn pages_are_where_others_look_for_them() {
-        assert_eq!([WALLPAPER, DOCK, BAR, ISLAND].map(|p| PAGES[p].name), ["Wallpaper", "Dock", "Menu Bar", "Island"]);
+        assert_eq!([WALLPAPER, DOCK, BAR, ISLAND, FILES].map(|p| PAGES[p].name), ["Wallpaper", "Dock", "Menu Bar", "Island", "Files"]);
         let r = rect(SIDE + M, 0.0, W - M, 400.0);
         assert!(shot(&r, COLS - 1).right <= r.right - 13.0 && shot(&r, COLS).left == r.left + 14.0);
     }
@@ -1337,7 +1380,7 @@ mod tests {
                     assert!(v.iter().any(|p| p.0 == *u), "{}", r.key);
                 }
                 Looks => assert!(LOOKS.iter().any(|l| l.0 == c.s(r.key, ""))),
-                Programs | Folders => assert_eq!(c.s(r.key, "missing"), "", "nothing is chosen before someone does it"),
+                Programs | Folders | Several(_) => assert_eq!(c.s(r.key, "missing"), "", "nothing is chosen before someone does it"),
                 Wall | Grid | Ready => {}
             }
         }

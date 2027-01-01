@@ -61,6 +61,16 @@ menu = true
 cards = ""              # the widgets on the desktop: name, size, column from the right, row. Edit Widgets... in the first menu of the bar changes them
 seconds = false         # second hand on the clock. It moves every second, so it costs a little more than all the others together
 
+[files]
+view = "last"
+start = "home"
+tabs = true
+path_bar = true
+preview = false
+hidden = false
+icon_size = 64
+sidebar_hide = ""
+
 [switcher]
 enabled = true          # Alt+Tab as on a Mac, one icon per app. false gives Windows' own Alt+Tab back
 fullscreen = false      # true = also in full-screen apps and games. Anti-cheat programs may not like the keyboard hook it needs

@@ -437,6 +437,16 @@ fn beside(p: &Path) -> Vec<PathBuf> {
     v.into_iter().map(|v| v.1).collect()
 }
 
+pub fn cover(p: &Path, most: u32) -> Option<(u32, u32, Vec<u32>)> {
+    let s = Shared::default();
+    let (file, about) = open(p, &s).ok()?;
+    let (w, h) = *about.sizes.first()?;
+    let k = most as f64 / w.max(h);
+    let size = ((w * k).round().max(1.0) as u32, (h * k).round().max(1.0) as u32);
+    let drawn = file.read(&Wish::all(0, size, false), &s).ok()?;
+    pixels(&drawn, |px, _| (size.0, size.1, px.to_vec())).ok()
+}
+
 /// The pixels of a picture. `f` gets them line by line without space between.
 pub fn pixels<T>(b: &IWICBitmap, f: impl FnOnce(&[u32], (usize, usize)) -> T) -> Result<T> {
     unsafe {

@@ -22,7 +22,7 @@ foreach ($n in 'a2.txt', 'a10.txt', 'b.txt', 'Sub\inner.txt', 'Sub\Deep\find me.
 Set-Content "$outside\stay.txt" 'stay'
 Add-Type -AssemblyName System.Drawing
 $bmp = [Drawing.Bitmap]::new(300, 200); $gr = [Drawing.Graphics]::FromImage($bmp); $gr.Clear([Drawing.Color]::SeaGreen); $gr.Dispose(); $bmp.Save("$files\picture.png"); $bmp.Dispose()
-(Get-Content "$root\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false').Replace('theme = "auto"', "theme = `"$Theme`"") + "`n[files]`nonly = `"$files`"`n" | Set-Content "$dir\config.toml" -NoNewline
+(Get-Content "$root\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false').Replace('theme = "auto"', "theme = `"$Theme`"").Replace('[files]', "[files]`nonly = `"$files`"") | Set-Content "$dir\config.toml" -NoNewline
 $env:LUMRA_CONFIG = $dir
 $bad = 0
 function Check($name, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
@@ -35,8 +35,8 @@ function Until([scriptblock]$s) { for ($i = 0; $i -lt 20; $i++) { if (& $s) { re
 function Spot($like) { $l = @(@(List) -match $like)[0]; if (-not $l) { throw "nothing like $like is shown" }; $r = ($l -split '\| ')[1].Split(' '); , @([int](([int]$r[0] + [int]$r[2]) / 2), [int](([int]$r[1] + [int]$r[3]) / 2)) }
 # The picture of a file, not the free place around it.
 function File($name) { $l = @(@(List) -match "^Item\(\d+\) \S+ $([regex]::Escape($name)) \|")[0]; if (-not $l) { throw "$name is not shown" }; $r = ($l -split '\| ')[1].Split(' '); $icons = $script:view -eq 'icons'; , @($(if ($icons) { [int](([int]$r[0] + [int]$r[2]) / 2) } else { [int]$r[0] + 60 }), $(if ($icons) { [int]$r[1] + 50 } else { [int](([int]$r[1] + [int]$r[3]) / 2) })) }
-function Send($m, $p, $held = 0) { $h = [GD.W]::FindWindow('LumraWindow', $script:title); $r = New-Object FT.W+R; [void][FT.W]::GetWindowRect($h, [ref]$r); [void][FT.W]::PostMessage($h, $m, [IntPtr]$held, [IntPtr]((($p[1] - $r.T) -shl 16) -bor (($p[0] - $r.L) -band 0xffff))); Start-Sleep -Milliseconds 50 }
-function Click($p) { foreach ($m in 0x200, 0x201, 0x202) { Send $m $p }; Start-Sleep -Milliseconds 100 }
+function Send($m, $p, $held = 0, $h = [GD.W]::FindWindow('LumraWindow', $script:title)) { $r = New-Object FT.W+R; [void][FT.W]::GetWindowRect($h, [ref]$r); [void][FT.W]::PostMessage($h, $m, [IntPtr]$held, [IntPtr]((($p[1] - $r.T) -shl 16) -bor (($p[0] - $r.L) -band 0xffff))); Start-Sleep -Milliseconds 50 }
+function Click($p) { $h = [GD.W]::FindWindow('LumraWindow', $script:title); foreach ($m in 0x200, 0x201, 0x202) { Send $m $p 0 $h }; Start-Sleep -Milliseconds 100 }
 function Double($p) { foreach ($m in 0x201, 0x202, 0x203, 0x202) { Send $m $p }; Start-Sleep -Milliseconds 200 }
 function Key($k) { [void][FT.W]::PostMessage([GD.W]::FindWindow('LumraWindow', $script:title), 0x100, [IntPtr]$k, [IntPtr]0); Start-Sleep -Milliseconds 120 }
 function Type-Text($t) { foreach ($c in $t.ToCharArray()) { [void][FT.W]::PostMessage([GD.W]::FindWindow('LumraWindow', $script:title), 0x102, [IntPtr][int]$c, [IntPtr]0) }; Start-Sleep -Milliseconds 150 }
@@ -68,6 +68,14 @@ try {
     Click (Spot '^Mode\(List\)'); $view = 'list'; Check 'the list' ((List)[0] -match 'view=List')
     Click (Spot '^Head\(Size\)'); Check 'sorted by size' ((List)[0] -match 'sort=Size down=true'); Click (Spot '^Head\(Name\)')
     Picture 'list'
+    Click (Spot '^Mode\(Columns\)'); Click (File 'Sub'); Check 'in columns, a folder opens beside' (Until { [bool]((List) -match '^Pane\(1,\d+\) inner\.txt') }) (List)[0]
+    Click (Spot '^Pane\(1,\d+\) Deep'); $title = 'Sub'; Check 'and the next one beside that' ((Until { (List)[0] -match 'view=Columns.* columns=2' }) -and (Until { [bool]((List) -match '^Pane\(2,\d+\) find me\.txt') })) (List)[0]; Start-Sleep -Milliseconds 300; Picture 'columns'
+    Key 0x25; $title = 'files'; Check 'the left arrow goes back a column' (Until { (List)[0] -match 'columns=1' }) (List)[0]
+    Click (Spot '^Mode\(Gallery\)'); $view = 'icons'; Click (File 'b.txt'); Key 0x27; Check 'the gallery goes on with the arrow' ((List)[0] -match 'view=Gallery' -and ((List) -match 'chosen picture\.png').Count -eq 1); Start-Sleep -Milliseconds 400; Picture 'gallery'
+    Click (Spot '^Mode\(List\)'); $view = 'list'; Send 0x208 (File 'Sub'); $title = 'Sub'; Check 'the middle button opens a tab' (Until { (List)[0] -match 'tab=2/2' -and ((Names) -join ',') -eq 'Deep,inner.txt' }) (List)[0]
+    Chord 0x11, 0x10, 0x09; $title = 'files'; Check 'Ctrl+Shift+Tab goes to the one before' (Until { (List)[0] -match 'tab=1/2' -and @(Names).Count -eq 5 }) (List)[0]
+    Click (File 'picture.png'); Chord 0x11, 0x10, 0x50; Check 'Ctrl+Shift+P shows a preview, and keeps that' ((Until { (List)[0] -match 'preview=true' }) -and (Get-Content "$dir\config.toml" -Raw) -match '(?m)^preview = true'); Start-Sleep -Milliseconds 400; Picture 'preview'; Chord 0x11, 0x10, 0x50
+    Click (Spot '^TabClose\(1\)'); Check 'the cross closes a tab' (Until { (List)[0] -match 'tab=1/1' }) (List)[0]
     # it follows the folder
     Click (File 'b.txt'); Set-Content "$files\a1.txt" 'new'; Check 'a new file appears, and the choice stays' ((Until { (Names) -contains 'a1.txt' }) -and ((List) -match 'chosen b\.txt').Count -eq 1)
     # a new name

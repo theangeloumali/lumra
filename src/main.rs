@@ -48,6 +48,7 @@ mod overview;
 mod own;
 mod pace;
 mod page;
+mod panes;
 mod peek;
 mod pics;
 mod pinned;
@@ -253,6 +254,7 @@ pub fn apply_settings() {
     game::apply();
     app().follow_glass();
     relayout();
+    own::tell_settings();
 }
 
 impl win::Win for Main {
