@@ -141,8 +141,24 @@ fn name(link: &IShellLinkW) -> Option<String> {
 }
 
 fn shown(name: &str) -> Option<String> {
-    let name = if name.starts_with('@') { spelled_out(name)? } else { name.into() };
+    let name = if stands_for_another(name) { spelled_out(name)? } else { name.into() };
     Some(name.chars().take(MOST_LETTERS).collect())
+}
+
+fn stands_for_another(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix('@') else { return false };
+    if let Some(package) = rest.strip_prefix('{') {
+        return package.split_once('?').is_some_and(|(p, _)| is_plain(p));
+    }
+    let Some((file, _)) = rest.rsplit_once(",-") else { return false };
+    let file = file.to_lowercase();
+    let windows = std::env::var("SystemRoot").unwrap_or_default().to_lowercase();
+    let inside = [windows.as_str(), "%systemroot%", "%windir%"].iter().filter(|w| !w.is_empty()).find_map(|w| file.strip_prefix(w));
+    is_plain(&file) || inside.is_some_and(|p| p.starts_with('\\') && !p.contains("..") && !p.contains('%'))
+}
+
+fn is_plain(name: &str) -> bool {
+    !name.is_empty() && !name.contains(['\\', '/', ':', '%'])
 }
 
 fn spelled_out(name: &str) -> Option<String> {
@@ -200,6 +216,31 @@ mod tests {
     fn the_file_of_an_app_is_found_by_its_name() {
         assert_eq!(hash("Microsoft.Windows.Explorer"), 0xf01b_4d95_cf55_d32a);
         assert_eq!(hash("CHROME"), hash("chrome"));
+    }
+
+    #[test]
+    fn a_title_never_leads_to_another_computer() {
+        for (name, looked_up) in [
+            ("@{Microsoft.WindowsTerminal_1.0_x64__8wekyb3d8bbwe?ms-resource://Microsoft.WindowsTerminal/Resources/Name}", true),
+            ("@shell32.dll,-22912", true),
+            (r"@%SystemRoot%\System32\shell32.dll,-22912", true),
+            (r"@C:\Windows\System32\shell32.dll,-22912", true),
+            (r"@\\elsewhere\share\x.dll,-1", false),
+            ("@//elsewhere/share/x.dll,-1", false),
+            (r"@\\?\UNC\elsewhere\share\x.dll,-1", false),
+            (r"@%SystemRoot%\..\..\elsewhere\x.dll,-1", false),
+            (r"@%LOGONSERVER%\share\x.dll,-1", false),
+            (r"@Z:\x.dll,-1", false),
+            (r"@{\\elsewhere\share\resources.pri?ms-resource://a/b}", false),
+            ("@{file://elsewhere/share?ms-resource://a/b}", false),
+            ("@someone said hello", false),
+            ("@", false),
+            ("New window", false),
+        ] {
+            assert_eq!(stands_for_another(name), looked_up, "{name}");
+        }
+        assert_eq!(shown(r"@\\elsewhere\share\x.dll,-1").as_deref(), Some(r"@\\elsewhere\share\x.dll,-1"));
+        assert!(shown("@shell32.dll,-22912").is_some_and(|s| !s.starts_with('@')));
     }
 
     #[test]
