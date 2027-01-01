@@ -26,6 +26,6 @@ foreach ($f in 'folds-dark.png', 'folds-light.png', 'Inter.ttf', 'Inter-LICENSE.
 foreach ($f in 'common.ps1', 'start-menu.ps1', 'lock-screen.ps1', 'start-sooner.ps1', 'preview-open-with.ps1') { $desk["tools\$f"] = "$root\tools\$f" }
 Pack 'lumra' ($desk + $both)
 Pack 'lumra-signin' ([ordered]@{ 'signin.exe' = "$built\signin.exe"; 'lumra_signin.dll' = "$built\lumra_signin.dll"; 'README.md' = "$root\signin\README.md"; 'Inter.ttf' = "$root\assets\Inter.ttf"; 'Inter-LICENSE.txt' = "$root\assets\Inter-LICENSE.txt" } + $both)
-$sums = Get-ChildItem $out -Filter *.zip | ForEach-Object { "$((Get-FileHash $_).Hash.ToLower())  $($_.Name)`n" }
+$sums = Get-ChildItem $out -Filter *.zip | ForEach-Object { "$((Get-FileHash $_.FullName).Hash.ToLower())  $($_.Name)`n" }
 Set-Content "$out\SHA256SUMS.txt" (-join $sums) -NoNewline   # plain line ends, so sha256sum -c can read it
 Get-ChildItem $out -File | Select-Object Name, @{ n = 'KB'; e = { [math]::Round($_.Length / 1KB) } }
