@@ -235,7 +235,7 @@ fn top() -> f32 {
 impl Pane {
     fn new(key: usize) -> Result<Rc<Self>> {
         let hwnd = create(w!("lumra banner"), false)?;
-        let glass = Glass::new(&app().compose).inspect_err(|_| destroy(hwnd))?;
+        let glass = Glass::new(&app().compose).and_then(|g| g.liquid(crate::glass::Kind::Text)).inspect_err(|_| destroy(hwnd))?;
         let p = Rc::new(Self { key, hwnd, glass, icons: Icons::new(hwnd), asked: Default::default(), surf: Default::default(), at: Default::default(), hover: Default::default(), press: Default::default(), wheel: Default::default() });
         attach(hwnd, p.clone());
         Ok(p)

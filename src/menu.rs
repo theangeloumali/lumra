@@ -109,8 +109,8 @@ fn paint(g: &Gfx, rt: &ID2D1RenderTarget, (w, h): (f32, f32), s: f32, corner: f3
     panel_edge(rt, w, h, corner, light)?;
     let ink = brush(rt, App::ink_on(light, 1.0))?;
     let soft = brush(rt, App::ink_on(light, 0.5))?;
-    let white = brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?;
-    let accent = brush(rt, rgba(0.04, 0.48, 1.0, 1.0))?;
+    let hue = crate::hue::now(light);
+    let (select, select_ink) = (brush(rt, hue.select)?, brush(rt, hue.select_ink)?);
     let f = g.font(13.0 * s, 400)?;
     let tick = g.icon_font(10.0 * s)?;
     let mut y = PAD * s;
@@ -125,15 +125,15 @@ fn paint(g: &Gfx, rt: &ID2D1RenderTarget, (w, h): (f32, f32), s: f32, corner: f3
         }
         let hot = hover == Some(n) && i.action.is_some();
         if hot {
-            unsafe { rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(5.0 * s, y, w - 5.0 * s, y + ROW * s), radiusX: 7.0 * s, radiusY: 7.0 * s }, &accent) };
+            unsafe { rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(5.0 * s, y, w - 5.0 * s, y + ROW * s), radiusX: 7.0 * s, radiusY: 7.0 * s }, &select) };
         }
-        let main = if hot { &white } else if i.action.is_some() { &ink } else { &soft };
+        let main = if hot { &select_ink } else if i.action.is_some() { &ink } else { &soft };
         let row = |l: f32, r: f32| rect(l, y, r, y + ROW * s);
         if i.on {
             text(rt, &tick, "\u{E73E}", row(9.0 * s, 24.0 * s), main, Align::Left);
         }
         text(rt, &f, &i.label, row(indent * s, w - 14.0 * s), main, Align::Left);
-        text(rt, &f, &i.detail, row(indent * s, w - 14.0 * s), if hot { &white } else { &soft }, Align::Right);
+        text(rt, &f, &i.detail, row(indent * s, w - 14.0 * s), if hot { &select_ink } else { &soft }, Align::Right);
         y += ROW * s;
     }
     Ok(())
@@ -170,7 +170,7 @@ impl Menu {
     pub fn new(c: &crate::glass::Compose) -> Result<Rc<Self>> {
         let m = Rc::new(Self {
             hwnd: create(w!("lumra menu"), true)?,
-            glass: Glass::new(c)?,
+            glass: Glass::new(c).and_then(|g| g.liquid(crate::glass::Kind::Text))?,
             surf: RefCell::new(None),
             items: Default::default(),
             hover: Cell::new(None),

@@ -254,8 +254,8 @@ fn paint(g: &Gfx, rt: &ID2D1RenderTarget, s: f32, light: bool, active: bool, sol
     unsafe {
         let tone = |a: f32| brush(rt, App::ink_on(light, a));
         let (ink, soft, line, off, warm) = (tone(1.0)?, tone(0.55)?, tone(0.09)?, tone(0.16)?, tone(0.07)?);
-        let solid_of = |c: [f32; 3], a: f32| brush(rt, rgba(c[0], c[1], c[2], a));
-        let (white, accent) = (solid_of([1.0; 3], 1.0)?, solid_of(BLUE, 1.0)?);
+        let hue = crate::hue::now(light);
+        let (select, select_ink, accent, accent_ink) = (brush(rt, hue.select)?, brush(rt, hue.select_ink)?, brush(rt, hue.accent)?, brush(rt, hue.accent_ink)?);
         let font = |n: f32, w: i32| g.font_cut(n * s, w);
         let (name, small) = (font(12.0, 400)?, font(11.0, 400)?);
         // the bar at the top is glass, the rest is solid
@@ -348,12 +348,12 @@ fn paint(g: &Gfx, rt: &ID2D1RenderTarget, s: f32, light: bool, active: bool, sol
             let g = list.get(v.first + i);
             let here = g.is_some_and(|g| Some(&g.key) == v.picked.as_ref());
             if here {
-                rt.FillRoundedRectangle(&round(r, 6.0), if active { &accent } else { &off });
+                rt.FillRoundedRectangle(&round(r, 6.0), if active { &select } else { &off });
             } else if i % 2 == 1 {
                 rt.FillRoundedRectangle(&round(r, 6.0), &brush(rt, App::ink_on(light, 0.045))?);
             }
             let Some(g) = g else { continue };
-            let ink = if here && active { &white } else { &ink };
+            let ink = if here && active { &select_ink } else { &ink };
             text(rt, &name, v.name(g), big(rect(SIDE + 24.0, y, column(v.page, 0).0 + 14.0, y + LINE)), ink, Align::Left);
             for (n, (b, _)) in PAGES[v.page].columns.iter().enumerate() {
                 let (l, r) = column(v.page, n);
@@ -395,7 +395,7 @@ fn paint(g: &Gfx, rt: &ID2D1RenderTarget, s: f32, light: bool, active: bool, sol
                 if main && hot(*z) {
                     rt.FillRoundedRectangle(&round(*r, 15.0), &brush(rt, rgba(0.0, 0.0, 0.0, 0.12))?);
                 }
-                text(rt, &font(13.0, 500)?, label, big(*r), if main { &white } else { &ink }, Align::Center);
+                text(rt, &font(13.0, 500)?, label, big(*r), if main { &accent_ink } else { &ink }, Align::Center);
             }
         }
     }

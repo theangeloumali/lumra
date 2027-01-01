@@ -504,12 +504,13 @@ fn list(g: &Gfx, rt: &ID2D1RenderTarget, s: f32, light: bool, active: bool, v: &
     let Some(d) = &v.doc else { return Ok(()) };
     let big = |r: D2D_RECT_F| rect(r.left * s, r.top * s, r.right * s, r.bottom * s);
     let (soft, off, warm) = (brush(rt, App::ink_on(light, 0.62))?, brush(rt, App::ink_on(light, 0.16))?, brush(rt, App::ink_on(light, 0.07))?);
-    let (accent, white) = (brush(rt, rgba(BLUE[0], BLUE[1], BLUE[2], 1.0))?, brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?);
+    let hue = crate::hue::now(light);
+    let (select, select_ink) = (brush(rt, hue.select)?, brush(rt, hue.select_ink)?);
     let (font, now) = (g.font_cut(11.0 * s, 500)?, d.sheets.page());
     for (i, r) in v.cells() {
         let here = i == now;
         if here || v.hover == Some(Zone::Page(i)) {
-            let b = if !here { &warm } else if active { &accent } else { &off };
+            let b = if !here { &warm } else if active { &select } else { &off };
             unsafe { rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: big(r), radiusX: 9.0 * s, radiusY: 9.0 * s }, b) };
         }
         let a = v.thumb(d, i, &r, s);
@@ -518,7 +519,7 @@ fn list(g: &Gfx, rt: &ID2D1RenderTarget, s: f32, light: bool, active: bool, v: &
         if let Some(o) = d.small.iter().find(|o| o.wish.sheet == i) {
             put(rt, o, matrix(d.sheets.pose, a, &o.wish), (0.0, 0.0), rect(place.left, place.top.max(BAR * s), place.right, place.bottom), all)?;
         }
-        text(rt, &font, &(i + 1).to_string(), big(rect(r.left, r.bottom - 20.0, r.right, r.bottom - 3.0)), if here && active { &white } else { &soft }, Align::Center);
+        text(rt, &font, &(i + 1).to_string(), big(rect(r.left, r.bottom - 20.0, r.right, r.bottom - 3.0)), if here && active { &select_ink } else { &soft }, Align::Center);
     }
     Ok(())
 }

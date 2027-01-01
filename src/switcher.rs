@@ -586,7 +586,7 @@ impl Switcher {
     fn show(&self) -> Result<()> {
         let a = app();
         if self.glass.get().is_none() {
-            let _ = self.glass.set(Glass::new(&a.compose)?);
+            let _ = self.glass.set(Glass::new(&a.compose).and_then(|g| g.liquid(crate::glass::Kind::Text))?);
         }
         let Some(g) = self.glass.get() else { return Ok(()) };
         a.tint(g)?;

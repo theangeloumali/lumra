@@ -291,7 +291,7 @@ impl Stack {
         let hwnd = create(w!("lumra folder"), true)?;
         let s = Rc::new(Self {
             hwnd,
-            glass: Glass::new(c)?,
+            glass: Glass::new(c).and_then(|g| g.liquid(crate::glass::Kind::Text))?,
             surf: Default::default(),
             view: Default::default(),
             at: Default::default(),

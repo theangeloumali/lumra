@@ -32,9 +32,11 @@ mod genie;
 mod gfx;
 mod glass;
 mod hook;
+mod hue;
 mod hush;
 mod icons;
 mod island;
+mod lens;
 mod curtain;
 mod lock;
 mod media;
@@ -239,6 +241,7 @@ pub fn apply_settings() {
     desk::apply();
     banner::apply();
     game::apply();
+    app().follow_glass();
     relayout();
 }
 
@@ -328,7 +331,8 @@ impl win::Win for Main {
                     return Some(LRESULT(1)); // all of this is done when the game is over
                 }
                 let look = (a.light(), sys::transparency());
-                if a.look.replace(look) != look {
+                let other = a.follow_glass();
+                if a.look.replace(look) != look || other {
                     relayout(); // Windows switched between light and dark
                     if let Some(c) = a.control.get() {
                         c.refresh();
@@ -409,6 +413,9 @@ impl win::Win for Main {
                 }
                 if let Some(i) = a.island.get() {
                     i.power(sys::battery());
+                }
+                if a.follow_glass() {
+                    relayout();
                 }
                 refresh();
             }
@@ -564,6 +571,7 @@ fn run() -> Result<i32> {
             genie: Default::default(),
         });
         a.gfx.use_font(&a.cfg().s("look.font", "Inter"));
+        a.follow_glass();
         let _ = a.menu.set(menu::Menu::new(&a.compose)?);
         a.note_active(GetForegroundWindow());
         if a.cfg().b("bar.enabled", true) {

@@ -65,7 +65,7 @@ pub fn show(file: &str) -> Result<()> {
     let gap = (10.0 * s) as i32;
     let pos = (a.right() - w - gap, a.bar.get().map_or(0, |b| b.bottom()) + gap);
     let make = || -> Result<Rc<Quiz>> {
-        Ok(Rc::new(Quiz { hwnd, glass: Glass::new(&a.compose)?, surf: Surface::new(&a.gfx, hwnd, w, h)?, file: file.into(), pos, hover: Default::default(), pressed: Default::default() }))
+        Ok(Rc::new(Quiz { hwnd, glass: Glass::new(&a.compose).and_then(|g| g.liquid(crate::glass::Kind::Text))?, surf: Surface::new(&a.gfx, hwnd, w, h)?, file: file.into(), pos, hover: Default::default(), pressed: Default::default() }))
     };
     let q = make().inspect_err(|_| destroy(hwnd))?;
     attach(hwnd, q.clone());
@@ -123,14 +123,16 @@ impl Quiz {
             let l = PAD + TILE + 11.0;
             text(rt, &a.gfx.font_cut(13.0 * s, 600)?, &format!("Was {} a game?", name(&self.file)), big(rect(l, PAD - 1.0, W - PAD, PAD + 18.0)), &ink, Align::Left);
             text(rt, &a.gfx.font_cut(11.5 * s, 400)?, "Then game mode turns on for it by itself", big(rect(l, PAD + 18.0, W - PAD, PAD + 36.0)), &soft, Align::Left);
+            let hue = crate::hue::now(a.light());
+            let on_accent = brush(rt, hue.accent_ink)?;
             for (n, label) in [(NO, "No"), (YES, "Yes")] {
                 let (r, k) = (big(button(n)), BUTTON.1 / 2.0 * s);
-                rt.FillRoundedRectangle(&round(r, k), &brush(rt, if n == YES { rgba(0.04, 0.48, 1.0, 1.0) } else { a.ink(0.12) })?);
+                rt.FillRoundedRectangle(&round(r, k), &brush(rt, if n == YES { hue.accent } else { a.ink(0.12) })?);
                 if self.hover.get() == Some(n) {
                     let down = self.pressed.get() == Some(n);
                     rt.FillRoundedRectangle(&round(r, k), &brush(rt, if down { rgba(0.0, 0.0, 0.0, 0.18) } else if n == YES { rgba(1.0, 1.0, 1.0, 0.12) } else { a.ink(0.06) })?);
                 }
-                text(rt, &a.gfx.font(12.5 * s, 500)?, label, r, if n == YES { &white } else { &ink }, Align::Center);
+                text(rt, &a.gfx.font(12.5 * s, 500)?, label, r, if n == YES { &on_accent } else { &ink }, Align::Center);
             }
             Ok(())
         })?;

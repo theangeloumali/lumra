@@ -515,7 +515,6 @@ pub fn measure(g: &Gfx, way: Vec<(String, Place, bool)>) -> Vec<Crumb> {
     way.into_iter().map(|(name, to, dir)| Crumb { w: text_width(g, &f, &name).unwrap_or(0.0).ceil() + 1.0, name, to, dir }).collect()
 }
 
-const BLUE: [f32; 3] = [0.0, 0.48, 1.0];
 
 /// All that is needed to draw one picture of the window.
 pub struct Look<'a> {
@@ -539,8 +538,12 @@ impl Look<'_> {
     fn tone(&self, a: f32) -> Result<ID2D1SolidColorBrush> {
         brush(self.rt, App::ink_on(self.light, a))
     }
-    fn blue(&self, a: f32) -> Result<ID2D1SolidColorBrush> {
-        brush(self.rt, rgba(BLUE[0], BLUE[1], BLUE[2], a))
+    fn accent(&self, a: f32) -> Result<ID2D1SolidColorBrush> {
+        brush(self.rt, crate::hue::faded(crate::hue::now(self.light).accent, a))
+    }
+    fn selected(&self) -> Result<(ID2D1SolidColorBrush, ID2D1SolidColorBrush)> {
+        let hue = crate::hue::now(self.light);
+        Ok((brush(self.rt, hue.select)?, brush(self.rt, hue.select_ink)?))
     }
     fn page(&self) -> D2D1_COLOR_F {
         if self.light { rgba(1.0, 1.0, 1.0, 1.0) } else { rgba(0.118, 0.118, 0.128, 1.0) }
@@ -562,12 +565,12 @@ impl Look<'_> {
         unsafe {
             self.rt.PushAxisAlignedClip(&rect(r.left - 1.0, r.top, r.right + 2.0 * self.s, r.bottom), D2D1_ANTIALIAS_MODE_ALIASED);
             if focus && a != b {
-                self.rt.FillRectangle(&rect(r.left - off + wide(a)?, y - e, r.left - off + wide(b)?, y + e), &self.blue(if self.light { 0.28 } else { 0.55 })?);
+                self.rt.FillRectangle(&rect(r.left - off + wide(a)?, y - e, r.left - off + wide(b)?, y + e), &self.accent(if self.light { 0.28 } else { 0.55 })?);
             }
             text(self.rt, f, &t.text(), rect(r.left - off, r.top, r.left + 4000.0, r.bottom), &ink, Align::Left);
             if focus && a == b {
                 let x = (r.left - off + wide(t.caret())?).round();
-                self.rt.FillRectangle(&rect(x, y - e, x + (1.2 * self.s).max(1.0), y + e), &self.blue(1.0)?);
+                self.rt.FillRectangle(&rect(x, y - e, x + (1.2 * self.s).max(1.0), y + e), &self.accent(1.0)?);
             }
             self.rt.PopAxisAlignedClip();
         }
@@ -683,7 +686,7 @@ pub fn paint(l: &Look, v: &View, pics: &Pics) -> Result<()> {
         let find = at(Zone::Find);
         rt.FillRoundedRectangle(&l.round(find, 15.0), &warm);
         if v.finding {
-            rt.DrawRoundedRectangle(&l.round(find, 15.0), &l.blue(0.75)?, 1.6 * s, None);
+            rt.DrawRoundedRectangle(&l.round(find, 15.0), &l.accent(0.75)?, 1.6 * s, None);
         }
         let slim = find.right - find.left < 40.0;
         sign(rt, Sign::Search, l.big(if slim { find } else { rect(find.left + 8.0, find.top, find.left + 26.0, find.bottom) }), 12.5 * s, if slim { &ink } else { &soft })?;
@@ -719,7 +722,7 @@ pub fn paint(l: &Look, v: &View, pics: &Pics) -> Result<()> {
 
 fn side(l: &Look, v: &View) -> Result<()> {
     let (rt, s) = (l.rt, l.s);
-    let (ink, soft, blue) = (l.tone(1.0)?, l.tone(0.5)?, l.blue(1.0)?);
+    let (ink, soft, accent, on_accent) = (l.tone(1.0)?, l.tone(0.5)?, l.accent(1.0)?, brush(l.rt, crate::hue::now(l.light).accent_ink)?);
     let (name, title, free) = (l.g.font_cut(13.0 * s, 400)?, l.g.font(11.0 * s, 600)?, l.g.font(10.5 * s, 400)?);
     let here = v.side.iter().position(|e| e.sign.is_some() && e.to.is_some() && match (&e.to, &v.place) {
         (Some(Place::Dir(a)), Some(Place::Dir(b))) => same(a, b),
@@ -732,13 +735,13 @@ fn side(l: &Look, v: &View) -> Result<()> {
                 continue;
             }
             let Some(sg) = e.sign else {
-                text(rt, &title, &e.name, l.big(rect(r.left + 8.0, r.top, r.right, r.bottom)), if v.drop == Some(Zone::Side(i)) { &blue } else { &soft }, Align::Left);
+                text(rt, &title, &e.name, l.big(rect(r.left + 8.0, r.top, r.right, r.bottom)), if v.drop == Some(Zone::Side(i)) { &accent } else { &soft }, Align::Left);
                 continue;
             };
             let (z, b) = (Zone::Side(i), l.round(r, 8.0));
             unsafe {
                 if v.drop == Some(z) {
-                    rt.FillRoundedRectangle(&b, &blue);
+                    rt.FillRoundedRectangle(&b, &accent);
                 } else if here == Some(i) {
                     rt.FillRoundedRectangle(&b, &l.tone(if l.light { 0.10 } else { 0.14 })?);
                 } else if v.hover == Some(z) || v.pressed == Some(z) {
@@ -746,7 +749,7 @@ fn side(l: &Look, v: &View) -> Result<()> {
                 }
             }
             let white = brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?;
-            let (a, b) = if v.drop == Some(z) { (&white, &white) } else { (if l.active { &blue } else { &soft }, &ink) };
+            let (a, b) = if v.drop == Some(z) { (&on_accent, &on_accent) } else { (if l.active { &accent } else { &soft }, &ink) };
             sign(rt, sg, l.big(rect(r.left + 6.0, r.top, r.left + 26.0, r.bottom)), 14.5 * s, a)?;
             let room = e.free.map(room_text).unwrap_or_default();
             let used = if room.is_empty() { 0.0 } else { text_width(l.g, &free, &room)? / s + 6.0 };
@@ -800,7 +803,7 @@ fn foot(l: &Look, v: &View, pics: &Pics) -> Result<()> {
         let (z, y) = (Zone::Crumb(*i), (r.top + r.bottom) / 2.0);
         unsafe {
             if v.drop == Some(z) {
-                rt.FillRoundedRectangle(&l.round(*r, 6.0), &l.blue(0.35)?);
+                rt.FillRoundedRectangle(&l.round(*r, 6.0), &l.accent(0.35)?);
             } else if v.hover == Some(z) || v.pressed == Some(z) {
                 rt.FillRoundedRectangle(&l.round(*r, 6.0), &l.tone(0.07)?);
             }
@@ -846,11 +849,11 @@ fn files_of(l: &Look, v: &View, pics: &Pics) -> Result<()> {
     unsafe {
         if let Some(b) = &v.band {
             let r = moved(band_box(b), a.left, a.top - v.scroll);
-            rt.FillRectangle(&l.big(r), &l.blue(0.14)?);
-            rt.DrawRectangle(&l.big(r), &l.blue(0.55)?, 1.0, None);
+            rt.FillRectangle(&l.big(r), &l.accent(0.14)?);
+            rt.DrawRectangle(&l.big(r), &l.accent(0.55)?, 1.0, None);
         }
         if v.drop == Some(Zone::Blank) {
-            rt.DrawRoundedRectangle(&l.round(inner(a, 3.0), 9.0), &l.blue(0.9)?, 2.4 * s, None);
+            rt.DrawRoundedRectangle(&l.round(inner(a, 3.0), 9.0), &l.accent(0.9)?, 2.4 * s, None);
         }
         if let Some(t) = v.thumb() {
             let busy = v.hover == Some(Zone::Thumb) || v.pressed == Some(Zone::Thumb);
@@ -884,7 +887,7 @@ fn picture(l: &Look, v: &View, pics: &Pics, it: &Item, r: D2D_RECT_F, n: i32, fa
     if it.away() && !small {
         let c = rect(r.right - 17.0 * l.s, r.bottom - 17.0 * l.s, r.right - 1.0 * l.s, r.bottom - 1.0 * l.s);
         unsafe { l.rt.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: (c.left + c.right) / 2.0, Y: (c.top + c.bottom) / 2.0 }, radiusX: 9.0 * l.s, radiusY: 9.0 * l.s }, &brush(l.rt, l.page())?) };
-        sign(l.rt, Sign::Cloud, c, 12.0 * l.s, &l.blue(1.0)?)?;
+        sign(l.rt, Sign::Cloud, c, 12.0 * l.s, &l.accent(1.0)?)?;
     }
     Ok(())
 }
@@ -903,7 +906,7 @@ fn icons_of(l: &Look, v: &View, pics: &Pics) -> Result<()> {
         let [p, t] = v.parts(i).map(|r| moved(r, a.left, a.top - v.scroll));
         let (on, over, edit) = (v.chosen.has(it), v.drop == Some(Zone::Item(i)), v.edit.as_ref().is_some_and(|e| e.rel == it.rel));
         if on || over {
-            unsafe { rt.FillRoundedRectangle(&l.round(p, 9.0), &if over { l.blue(0.35)? } else { l.tone(if l.light { 0.09 } else { 0.14 })? }) };
+            unsafe { rt.FillRoundedRectangle(&l.round(p, 9.0), &if over { l.accent(0.35)? } else { l.tone(if l.light { 0.09 } else { 0.14 })? }) };
         }
         // On whole pixels, or it would be blurred.
         let (x, y) = (((p.left + p.right) / 2.0 * s - n as f32 / 2.0).round(), ((p.top + 6.0) * s).round());
@@ -916,7 +919,7 @@ fn icons_of(l: &Look, v: &View, pics: &Pics) -> Result<()> {
         unsafe {
             if on || over {
                 let b = rect(used.left - 5.0 * s, used.top - 0.5 * s, used.right + 5.0 * s, used.bottom + 1.5 * s);
-                rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: b, radiusX: 5.0 * s, radiusY: 5.0 * s }, &if lit { l.blue(1.0)? } else { l.tone(0.14)? });
+                rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: b, radiusX: 5.0 * s, radiusY: 5.0 * s }, &if lit { l.selected()?.0 } else { l.tone(0.14)? });
             }
             rt.DrawTextLayout(Vector2 { X: t.left * s, Y: t.top * s }, &lay, if lit { &white } else { &ink }, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
         }
@@ -943,7 +946,7 @@ fn list_of(l: &Look, v: &View, pics: &Pics) -> Result<()> {
         let end = (i..seen.end).find(|k| !on(*k)).unwrap_or(seen.end);
         if end > i {
             let (t, b) = (row(i), row(end - 1));
-            unsafe { rt.FillRoundedRectangle(&l.round(rect(t.left, t.top, t.right, b.bottom), 6.0), &if l.active { l.blue(1.0)? } else { l.tone(0.14)? }) };
+            unsafe { rt.FillRoundedRectangle(&l.round(rect(t.left, t.top, t.right, b.bottom), 6.0), &if l.active { l.selected()?.0 } else { l.tone(0.14)? }) };
         }
         i = end + 1;
     }
@@ -951,7 +954,7 @@ fn list_of(l: &Look, v: &View, pics: &Pics) -> Result<()> {
     for i in seen {
         let (it, r) = (&v.items[i], row(i));
         if v.drop == Some(Zone::Item(i)) {
-            unsafe { rt.FillRoundedRectangle(&l.round(r, 6.0), &l.blue(0.35)?) };
+            unsafe { rt.FillRoundedRectangle(&l.round(r, 6.0), &l.accent(0.35)?) };
         }
         let lit = on(i) && l.active;
         let (main, other) = if lit { (&white, &pale) } else { (&ink, &soft) };
@@ -976,7 +979,7 @@ fn edit_box(l: &Look, v: &View) -> Result<()> {
     let b = l.round(rect(r.left - 4.0, r.top - 1.5, r.right + 4.0, r.bottom + 1.5), 4.0);
     unsafe {
         l.rt.FillRoundedRectangle(&b, &brush(l.rt, if l.light { rgba(1.0, 1.0, 1.0, 1.0) } else { rgba(0.07, 0.07, 0.08, 1.0) })?);
-        l.rt.DrawRoundedRectangle(&b, &l.blue(1.0)?, 1.8 * l.s, None);
+        l.rt.DrawRoundedRectangle(&b, &l.accent(1.0)?, 1.8 * l.s, None);
     }
     l.field(&l.g.font(12.0 * l.s, 400)?, &e.field, r, true)
 }

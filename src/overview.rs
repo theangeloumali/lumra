@@ -530,7 +530,7 @@ impl Overview {
             if let Some((i, p)) = sel.and_then(|s| if let Hit::Window(i) = s { Some((i, panes.get(i)?)) } else { None }) {
                 let _ = i;
                 let r = rect(p.to.left - 3.0 * s, p.to.top - 3.0 * s, p.to.right + 3.0 * s, p.to.bottom + 3.0 * s);
-                rt.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: 9.0 * s, radiusY: 9.0 * s }, &brush(rt, rgba(0.04, 0.48, 1.0, 1.0))?, 4.0 * s, None);
+                rt.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: 9.0 * s, radiusY: 9.0 * s }, &brush(rt, crate::hue::now(false).accent)?, 4.0 * s, None);
                 let f = a.gfx.font(13.0 * s, 600)?;
                 let name = shorten(&a.gfx, &f, &p.title, 380.0 * s)?;
                 let (tw, ic) = (text_width(&a.gfx, &f, &name)?.ceil(), 22.0 * s);

@@ -55,6 +55,10 @@ Everything is kept in one text file, `%USERPROFILE%\.config\lumra\config.toml`. 
 | Setting | What it does |
 |---|---|
 | `look.theme` | `auto`, `light` or `dark` |
+| `look.accent` | the colour of chosen lines, buttons and sliders: `neutral`, `blue`, `purple`, `pink`, `red`, `orange`, `yellow` or `green` |
+| `look.style` | `liquid`, `frosted` or `solid`. Liquid needs a graphics card with Direct3D 11 and about 100 MB more memory. Where it does not work, the glass is frosted. Files, Preview, the settings and the widgets are always frosted |
+| `look.bend`, `look.blur`, `look.shine` | liquid glass: how much the edge bends, how soft the picture behind is, and how bright the edge |
+| `look.battery` | `true` keeps the glass liquid on battery |
 | `look.glass` | 0 is clear, 1 is strongly tinted, as the Glass slider in Control Center |
 | `look.corner` | corner roundness |
 | `look.font` | `Inter`, which comes with Lumra, or the name of any installed font |

@@ -251,7 +251,8 @@ impl List<'_> {
         let circle = |x: f32, y: f32, r: f32| D2D1_ELLIPSE { point: Vector2 { X: x * s, Y: y * s }, radiusX: r * s, radiusY: r * s };
         let of = |a| crate::app::App::ink_on(light, a);
         let (ink, soft, faint, off, warm) = (brush(rt, of(1.0))?, brush(rt, of(0.70))?, brush(rt, of(0.30))?, brush(rt, of(0.15))?, brush(rt, of(0.09))?);
-        let (white, accent) = (brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?, brush(rt, rgba(0.0, 0.48, 1.0, 1.0))?);
+        let hue = crate::hue::now(light);
+        let (white, accent, on_accent, switch) = (brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?, brush(rt, hue.accent)?, brush(rt, hue.accent_ink)?, brush(rt, hue.switch)?);
         let (title, name, small, head) = (g.font_cut(14.0 * s, 600)?, g.font_cut(13.0 * s, 500)?, g.font_cut(11.5 * s, 500)?, g.font_cut(11.5 * s, 600)?);
         let (spots, _) = self.layout(w);
         let at = |p: Spot| spots.iter().find(|i| i.0 == p).map(|i| i.1);
@@ -267,7 +268,7 @@ impl List<'_> {
             text(rt, &title, "Wi-Fi", big(rect(33.0, y - 11.0, w - 70.0, y + 11.0)), &ink, Align::Left);
             if let (Some(on), Some(r)) = (self.on, at(Spot::Switch)) {
                 let (l, t) = (r.right - 48.0, y - 11.0);
-                rt.FillRoundedRectangle(&round(rect(l, t, l + 40.0, t + 22.0), 11.0), if on { &accent } else { &off });
+                rt.FillRoundedRectangle(&round(rect(l, t, l + 40.0, t + 22.0), 11.0), if on { &switch } else { &off });
                 let k = if on { l + 40.0 - 11.0 } else { l + 11.0 };
                 rt.FillEllipse(&circle(k, y + 0.6, 9.4), &brush(rt, rgba(0.0, 0.0, 0.0, 0.16))?);
                 rt.FillEllipse(&circle(k, y, 9.0), &white);
@@ -285,7 +286,7 @@ impl List<'_> {
                         rt.FillEllipse(&circle(29.0, y, 13.0), if n.here { &accent } else { &off });
                         let icon = big(rect(16.0, y - 13.0, 42.0, y + 13.0));
                         if n.here {
-                            sign(rt, Sign::Wifi, icon, 14.5 * s, &white)?;
+                            sign(rt, Sign::Wifi, icon, 14.5 * s, &on_accent)?;
                         } else {
                             sign(rt, Sign::Wifi, icon, 14.5 * s, &faint)?;
                             sign(rt, Sign::Waves(waves(n.signal)), icon, 14.5 * s, &ink)?;

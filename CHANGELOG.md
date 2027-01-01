@@ -4,6 +4,8 @@ The version is in `Cargo.toml` and `signin/Cargo.toml`, and a release has the ta
 
 ## Unreleased
 
+- Menus, lists and buttons are neutral instead of blue. Desktop Settings > Appearance > Accent colour has blue and six more.
+- The Dock, menus and panels are made of liquid glass: it bends what lies behind it at the edges, and light runs along the rim. Desktop Settings > Glass has Liquid, Frosted and Solid, and sliders for the bending, the blur, the light and the tint. On battery the glass is frosted, unless you switch that off.
 - A right-click on the empty desktop, the top bar or any Dock icon leads to the settings.
 - The Dock has the apps that are pinned to the Windows taskbar, in the same order, and follows when they change. Desktop Settings > Dock Apps switches this off.
 - Apps that ask for attention hop in the Dock and keep an orange dot. An admin prompt that waits behind other windows shows as a shield.

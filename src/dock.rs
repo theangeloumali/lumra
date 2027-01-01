@@ -500,7 +500,7 @@ impl Dock {
         unsafe { SetWindowLongPtrW(ghost, GWL_EXSTYLE, GetWindowLongPtrW(ghost, GWL_EXSTYLE) | WS_EX_TRANSPARENT.0 as isize) }; // the mouse goes through it
         let d = Rc::new(Self {
             hwnd,
-            glass: Glass::new(c)?,
+            glass: Glass::new(c).and_then(|g| g.liquid(crate::glass::Kind::Icons))?,
             edge: Edge::new()?,
             pace: Pace::new(hwnd, STEP),
             surf: Default::default(),

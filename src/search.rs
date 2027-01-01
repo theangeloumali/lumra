@@ -8,7 +8,6 @@ use crate::{
     glass::Glass,
     icons::{self, Icons},
     signs::{Sign, sign},
-    sys,
     win::*,
 };
 use std::{
@@ -77,7 +76,7 @@ impl Search {
         let hwnd = create(w!("lumra search"), true)?;
         let s = Rc::new(Self {
             hwnd,
-            glass: Glass::new(c)?,
+            glass: Glass::new(c).and_then(|g| g.liquid(crate::glass::Kind::Text))?,
             surf: Default::default(),
             icons: Icons::new(hwnd),
             typed: Default::default(),
@@ -125,7 +124,7 @@ impl Search {
         if grid {
             a.tint(&self.glass)?;
         } else {
-            self.glass.set_tint(if sys::transparency() { 26 } else { 250 }, 24, 24, 27)?; // the black on top does the rest
+            self.glass.set_tint(if a.sheer() { 26 } else { 250 }, 24, 24, 27)?; // the black on top does the rest
         }
         self.open.set(true);
         if !grid && a.cfg().b("search.files", true) {
@@ -331,7 +330,7 @@ impl Search {
             // A bar beside or at the place where the next letter goes, `o` further out than the caret.
             let caret = |o: f32, wide: f32, c| Ok::<_, Error>(rt.FillRectangle(&rect(cx + o * s, bar / 2.0 - 14.0 * s, cx + (o + wide) * s, bar / 2.0 + 14.0 * s), &brush(rt, c)?));
             if grid {
-                caret(0.0, 2.0, rgba(0.04, 0.48, 1.0, 1.0))?;
+                caret(0.0, 2.0, crate::hue::now(a.light()).accent)?;
                 rt.FillRectangle(&rect(16.0 * s, bar - 1.0, w - 16.0 * s, bar), &tone(0.12)?);
             } else {
                 // white, with a warm and a cold glow beside it

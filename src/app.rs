@@ -11,6 +11,7 @@ use crate::{
     gfx::*,
     glass::{Compose, Glass},
     island::Island,
+    lens,
     menu::Menu,
     search::Search,
     sys,
@@ -99,15 +100,23 @@ impl App {
     }
     /// Glass with text on it: menus and panels.
     pub fn tint(&self, g: &Glass) -> Result<()> {
-        self.colour(g, 0.24 + 0.70 * self.clear())
+        self.colour(g, if lens::on() { 0.12 + 0.60 * self.clear() } else { 0.24 + 0.70 * self.clear() })
     }
     /// The dock only holds icons, so it can be much clearer.
     pub fn tint_dock(&self, g: &Glass) -> Result<()> {
-        self.colour(g, 0.03 + 0.62 * self.clear().powf(1.5))
+        self.colour(g, if lens::on() { 0.05 + 0.55 * self.clear() } else { 0.03 + 0.62 * self.clear().powf(1.5) })
+    }
+    pub fn sheer(&self) -> bool {
+        sys::transparency() && self.cfg().s("look.style", "liquid") != "solid"
+    }
+    pub fn follow_glass(&self) -> bool {
+        let (c, b) = (self.cfg(), sys::battery());
+        let on = self.sheer() && c.s("look.style", "liquid") == "liquid" && (!b.present || b.plugged || c.b("look.battery", false));
+        lens::set(on.then(|| lens::Look { bend: c.n("look.bend", 1.0, 0.0, 1.5), frost: c.n("look.blur", 0.42, 0.0, 1.0), shine: c.n("look.shine", 1.0, 0.0, 1.5) }))
     }
     fn colour(&self, g: &Glass, a: f32) -> Result<()> {
         // With transparency effects off there is no blur to look through, so use a solid panel.
-        let a = if sys::transparency() { (a * 255.0) as u8 } else { 250 };
+        let a = if self.sheer() { (a * 255.0) as u8 } else { 250 };
         if self.light() { g.set_tint(a, 246, 246, 250) } else { g.set_tint(a, 30, 30, 34) }
     }
     pub fn entry(&self, h: HWND) -> Option<Entry> {

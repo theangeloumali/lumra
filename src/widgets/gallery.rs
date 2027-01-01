@@ -100,7 +100,8 @@ pub fn paint(g: &Gfx, rt: &ID2D1RenderTarget, s: f32, light: bool, radius: f32, 
     let round = |r: &D2D_RECT_F, k: f32| D2D1_ROUNDED_RECT { rect: big(r), radiusX: k * s, radiusY: k * s };
     let tone = |a: f32| brush(rt, App::ink_on(light, a));
     let (ink, soft) = (tone(1.0)?, tone(0.6)?);
-    let accent = brush(rt, rgba(0.04, 0.48, 1.0, 1.0))?;
+    let hue = crate::hue::now(light);
+    let accent = brush(rt, hue.accent)?;
     let font = |n: f32, w: i32| g.font_cut(n * s, w);
     let mut base = Matrix3x2::identity();
     unsafe {
@@ -117,7 +118,7 @@ pub fn paint(g: &Gfx, rt: &ID2D1RenderTarget, s: f32, light: bool, radius: f32, 
         if hover == Some(Zone::Done) {
             rt.FillRoundedRectangle(&round(&r, 15.0), &brush(rt, rgba(1.0, 1.0, 1.0, 0.14))?);
         }
-        text(rt, &font(13.0, 500)?, "Done", big(&r), &brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?, Align::Center);
+        text(rt, &font(13.0, 500)?, "Done", big(&r), &brush(rt, hue.accent_ink)?, Align::Center);
         for (kind, r) in &v.titles {
             text(rt, &font(13.0, 600)?, kind.name(), big(&rect(r.left + 1.0, r.top - 1.0, r.right, r.bottom - 3.0)), &ink, Align::Left);
         }

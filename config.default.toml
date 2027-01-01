@@ -1,6 +1,12 @@
 # Lumra settings. Save this file and the change shows up within a few seconds.
 
 [look]
+accent = "neutral"
+style = "liquid"
+bend = 1.0
+blur = 0.42
+shine = 1.0
+battery = false
 theme = "auto"          # auto (follow Windows), light or dark
 glass = 0.35            # 0 = clear glass, 1 = strongly tinted glass
 corner = 20             # corner roundness of the dock, menus and search box

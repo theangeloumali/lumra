@@ -32,10 +32,10 @@ use windows::{
 };
 use windows_numerics::Vector2;
 
-pub const WALLPAPER: usize = 1;
-pub const DOCK: usize = 2;
-pub const BAR: usize = 4;
-pub const ISLAND: usize = 5;
+pub const WALLPAPER: usize = 2;
+pub const DOCK: usize = 3;
+pub const BAR: usize = 5;
+pub const ISLAND: usize = 6;
 
 struct Slide {
     from: f32,
@@ -94,6 +94,9 @@ fn share(v: f32) -> String {
         p => format!("{p}%"),
     }
 }
+fn percent(v: f32) -> String {
+    format!("{:.0}%", v * 100.0)
+}
 fn growth(v: f32) -> String {
     if v < 1.01 { "Off".into() } else { format!("{:.0}%", v * 100.0) }
 }
@@ -103,7 +106,7 @@ fn wait(v: f32) -> String {
 
 const LOOKS: [(&str, &str); 3] = [("auto", "Like Windows"), ("light", "Light"), ("dark", "Dark")];
 
-static PAGES: [Page; 10] = [
+static PAGES: [Page; 11] = [
     Page {
         name: "Appearance",
         sign: Sign::Halves,
@@ -111,8 +114,25 @@ static PAGES: [Page; 10] = [
         groups: &[
             &[row("look.theme", "Appearance", Looks)],
             &[
-                row("look.glass", "Glass", slide(0.0, 1.0, 0.01, 0.35, ("Clear", "Tinted"), share)),
+                row("look.accent", "Accent colour", Pick("neutral", &crate::hue::NAMES)),
                 row("look.corner", "Corners", slide(0.0, 40.0, 1.0, 20.0, ("Square", "Round"), plain)),
+            ],
+        ],
+    },
+    Page {
+        name: "Glass",
+        sign: Sign::Halves,
+        colour: [0.45, 0.46, 0.50],
+        groups: &[
+            &[
+                row("look.style", "Style", Pick("liquid", &[("liquid", "Liquid"), ("frosted", "Frosted"), ("solid", "Solid")])),
+                Row { key: "look.battery", label: "Liquid glass on battery too", note: "Frosted saves power", kind: Switch(false), needs: "" },
+            ],
+            &[
+                row("look.bend", "Bending at the edge", slide(0.0, 1.5, 0.05, 1.0, ("Flat", "Strong"), percent)),
+                row("look.blur", "Blur", slide(0.0, 1.0, 0.02, 0.42, ("Sharp", "Soft"), percent)),
+                row("look.shine", "Light on the edge", slide(0.0, 1.5, 0.05, 1.0, ("None", "Bright"), percent)),
+                row("look.glass", "Tint", slide(0.0, 1.0, 0.01, 0.35, ("Clear", "Tinted"), share)),
             ],
         ],
     },
@@ -410,6 +430,9 @@ pub fn heard(l: LPARAM) {
     if key == "look.glass" {
         crate::widgets::tint();
     }
+    if key.starts_with("look.") {
+        a.follow_glass();
+    }
     if let Some(d) = a.dock.get() {
         if key == "look.glass" {
             d.retint();
@@ -671,7 +694,8 @@ impl Settings {
             let off = brush(rt, a.ink(0.16))?;
             let warm = brush(rt, a.ink(0.07))?;
             let white = brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?;
-            let accent = brush(rt, rgba(0.0, 0.48, 1.0, 1.0))?;
+            let hue = crate::hue::now(light);
+            let (accent, select, select_ink, switch) = (brush(rt, hue.accent)?, brush(rt, hue.select)?, brush(rt, hue.select_ink)?, brush(rt, hue.switch)?);
             let dark = |v: f32| brush(rt, rgba(0.0, 0.0, 0.0, v));
             let font = |n: f32, w: i32| a.gfx.font_cut(n * s, w);
             let (name, small) = (font(13.0, 400)?, font(11.0, 400)?);
@@ -692,7 +716,7 @@ impl Settings {
                     Zone::Page(i) => {
                         let (p, here) = (&PAGES[*i], *i == page);
                         if here {
-                            rt.FillRoundedRectangle(&round(*r, 9.0), if self.frame.active.get() { &accent } else { &off });
+                            rt.FillRoundedRectangle(&round(*r, 9.0), if self.frame.active.get() { &select } else { &off });
                         } else if hot(*z) {
                             rt.FillRoundedRectangle(&round(*r, 9.0), &warm);
                         }
@@ -702,7 +726,7 @@ impl Settings {
                         rt.FillRoundedRectangle(&round(t, 5.6), &brush(rt, rgba(k[0], k[1], k[2], 1.0))?);
                         rt.DrawRoundedRectangle(&round(rect(t.left + 0.4, t.top + 0.4, t.right - 0.4, t.bottom - 0.4), 5.2), &brush(rt, rgba(1.0, 1.0, 1.0, 0.22))?, 0.8 * s, None);
                         sign(rt, p.sign, big(t), 13.0 * s, &white)?;
-                        text(rt, &name, p.name, big(rect(r.left + 37.0, r.top, r.right - 6.0, r.bottom)), if here && self.frame.active.get() { &white } else { &ink }, Align::Left);
+                        text(rt, &name, p.name, big(rect(r.left + 37.0, r.top, r.right - 6.0, r.bottom)), if here && self.frame.active.get() { &select_ink } else { &ink }, Align::Left);
                     }
                     Zone::File => {
                         if hot(*z) {
@@ -792,7 +816,7 @@ impl Settings {
                     }
                     Switch(usual) => {
                         let (yes, t) = (c.b(row.key, *usual), rect(end - 38.0, y - 9.5, end, y + 9.5));
-                        rt.FillRoundedRectangle(&round(t, 9.5), if yes && live { &accent } else { &off });
+                        rt.FillRoundedRectangle(&round(t, 9.5), if yes && live { &switch } else { &off });
                         let k = if yes { t.right - 25.0 } else { t.left + 2.0 };
                         let knob = |o: f32, d: f32| round(rect(k - o, t.top + 2.0 - o + d, k + 23.0 + o, t.bottom - 2.0 + o + d), 7.5 + o);
                         rt.FillRoundedRectangle(&knob(0.6, 0.6), &dark(0.14)?);

@@ -77,7 +77,7 @@ fn size(s: f32, image: Option<(u32, u32)>) -> (i32, i32) {
 
 impl Peek {
     pub fn new(owner: HWND) -> Result<Rc<Self>> {
-        let p = Rc::new(Self { hwnd: create_on(w!("lumra look"), false, Some(owner))?, glass: Glass::new(&app().compose)?, surf: Default::default(), shown: Default::default(), open: Default::default(), hot: Default::default() });
+        let p = Rc::new(Self { hwnd: create_on(w!("lumra look"), false, Some(owner))?, glass: Glass::new(&app().compose).and_then(|g| g.liquid(crate::glass::Kind::Text))?, surf: Default::default(), shown: Default::default(), open: Default::default(), hot: Default::default() });
         attach(p.hwnd, p.clone());
         Ok(p)
     }
