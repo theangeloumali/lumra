@@ -7,6 +7,7 @@ The version is in `Cargo.toml` and `signin/Cargo.toml`, and a release has the ta
 - Preview shows PDFs at their right size when Windows makes everything larger. They were zoomed in, and the right and the bottom of each page were missing.
 - A settings file that cannot be read for a moment, or that was saved in an older text encoding, no longer costs the other settings, and the desktop keeps the ones it has until then. The same goes for the apps and folders in the Dock, the sidebar of Files and the list of wallpapers.
 - Uninstalling puts the earlier wallpaper back also when its path has letters that the PC's own code page does not know.
+- Uninstalling brings a slideshow back, and the picture of each screen. Before, the wallpaper of Lumra stayed on all of them.
 - The sign-in page no longer stays away after it was left quickly twice, with Esc or by signing in. Only crashes count.
 - The sign-in page only shows pictures that the account itself may open, and does not follow links to other places.
 - The release script writes its checksums in Windows PowerShell 5.1 too.
