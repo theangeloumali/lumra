@@ -1,6 +1,6 @@
 # Tests
 
-`cargo test` runs the unit tests, and in the folder `signin` those of the sign-in page.
+`cargo test` runs the unit tests, and in the folder `signin` those of the sign-in page. GitHub runs both for every push and pull request, together with `test-before.ps1`.
 
 The scripts in `tools` test the running program. Quit Lumra before you run them. Many show windows on the screen for a while, and real clicks only happen while one of Lumra's own windows is under the pointer (`guard.ps1`).
 
@@ -29,7 +29,7 @@ The scripts in `tools` test the running program. Quit Lumra before you run them.
 - `lock-screen.ps1` turns the widgets and tips on the lock screen off or back on (`-Undo`), and as an administrator also the blur behind the password box (`-ClearSignIn`).
 - `startup.ps1` shows how long after signing in Lumra was ready.
 - `test-smooth` measures how evenly the dock follows the mouse, and `test-memory` what stays in memory after using the app grid.
-- `test-start-menu.ps1` checks the Start menu entry (run it in a normal terminal), `test-install.ps1` checks that uninstalling restores every setting, and `measure.ps1` measures memory and CPU.
+- `test-start-menu.ps1` checks the Start menu entry (run it in a normal terminal), `test-install.ps1` checks that uninstalling restores every setting, `test-before.ps1` checks that the file it restores them from keeps every path, and `measure.ps1` measures memory and CPU.
 
 The scripts that need a virtual machine use the one of the [sign-in page](../signin/README.md#testing), with the folders and names it had on the PC where this was written.
 

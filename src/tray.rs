@@ -1408,8 +1408,8 @@ mod tests {
         let other = child(&name, "explorer");
         until("three of them", || unsafe { let mut n = 0; let mut last = None; while let Ok(h) = FindWindowExW(None, last, CLASS, None) { if h.is_invalid() { break } n += 1; last = Some(h); } n } == 3);
         check();
-        until("aside", || !in_front() && OURS.load(Relaxed) == 0);
-        assert!(icons().is_empty() && first().is_some());
+        until("aside", || !in_front() && OURS.load(Relaxed) == 0 && icons().is_empty());
+        assert!(first().is_some());
         drop(other);
         check();
         until("back", in_front);
