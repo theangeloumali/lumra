@@ -42,6 +42,7 @@ enabled = true
 apps = "taskbar"
 attention = true
 questions = true
+app_actions = true
 side = "bottom"         # the edge of the screen where the dock stands: bottom, left or right
 size = 40               # icon size
 magnify = 1.5           # icon growth under the mouse, 1 = off

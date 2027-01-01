@@ -4,7 +4,7 @@ use crate::{
     appbar,
     apps::{self, Entry},
     behind::Behind,
-    cfg,
+    cfg, deeds,
     edge::Edge,
     explorer::{self, Drops, Goal, How},
     gfx::*,
@@ -15,7 +15,7 @@ use crate::{
     pinned,
     side::{Floor, SIDES, Side, whole},
     stack::{self, Stack},
-    sys, taskbar, trace,
+    sys, taskbar, tasks, trace,
     win::*,
 };
 use std::{
@@ -1418,7 +1418,7 @@ impl Dock {
         if id == apps::QUESTION {
             v.pop();
         } else if id == BIN {
-            v.push(Item::new("Open", || apps::open("shell:RecycleBinFolder")));
+            v.extend(bin_menu(sys::bin_full()));
         } else if id == APPS {
             v.push(Item::new("Applications Folder", || apps::open("shell:AppsFolder")));
             v.push(crate::bar::taskbar_item());
@@ -1426,8 +1426,15 @@ impl Dock {
         } else if let Some(p) = stack::path(&id) {
             v.extend(stack::menu(p));
         } else {
-            let o = id.clone();
-            v.push(Item::new(if t.wins.is_empty() { "Open" } else { "New Window" }, move || apps::open(&o)));
+            let named: Vec<String> = t.wins.iter().take(1).filter_map(|&h| apps::told_id(h)).chain([id.clone(), file_name(&t.entry.target)]).collect();
+            if a.cfg().b("dock.app_actions", true) {
+                v.extend(app_actions(tasks::of(named.iter().map(String::as_str))));
+            }
+            let usual = if t.wins.is_empty() { "Open" } else { "New Window" };
+            if !offers(&v, usual) {
+                let o = id.clone();
+                v.push(Item::new(usual, move || apps::open(&o)));
+            }
             let (p, on) = (id.clone(), t.pinned);
             v.push(Item::new("Keep in Dock", move || {
                 pin(&p, !on);
@@ -1595,6 +1602,23 @@ fn move_to(side: &str) {
 
 fn follows_taskbar() -> bool {
     app().cfg().s("dock.apps", "taskbar") == "taskbar"
+}
+
+fn bin_menu(full: bool) -> [Item; 2] {
+    let empty = "Empty Recycle Bin...";
+    [Item::new("Open", || apps::open("shell:RecycleBinFolder")), if full { Item::new(empty, deeds::empty_bin) } else { Item::info("Recycle Bin is empty", "") }]
+}
+
+fn offers(v: &[Item], name: &str) -> bool {
+    v.iter().any(|i| i.label.eq_ignore_ascii_case(name))
+}
+
+fn app_actions(groups: Vec<tasks::Group>) -> Vec<Item> {
+    let item = |t: tasks::Task| Item::new(&t.name.clone(), move || {
+        let _ = t.start();
+    });
+    let heading = |h: &str| (!h.is_empty()).then(|| Item::info(h, ""));
+    groups.into_iter().flat_map(|g| heading(&g.heading).into_iter().chain(g.tasks.into_iter().map(item)).chain([Item::line()])).collect()
 }
 
 fn with_settings(mut v: Vec<Item>) -> Vec<Item> {
@@ -1784,6 +1808,19 @@ mod tests {
         assert_eq!(next_window(&w, other, |h| h == w[1]), Some(w[1]));
         assert_eq!(next_window(&w, w[0], |h| h == w[1]), Some(w[1]));
         assert_eq!(next_window(&[], other, nobody), None);
+    }
+
+    #[test]
+    fn the_bin_can_be_emptied_from_its_menu() {
+        let names = |full| bin_menu(full).map(|i| (i.label, i.action.is_some()));
+        assert_eq!(names(true), [("Open".into(), true), ("Empty Recycle Bin...".into(), true)]);
+        assert_eq!(names(false), [("Open".into(), true), ("Recycle Bin is empty".into(), false)]);
+    }
+
+    #[test]
+    fn an_action_of_the_app_is_not_there_twice() {
+        let chrome = [Item::new("New window", || ()), Item::line(), Item::new("New Incognito window", || ())];
+        assert!(offers(&chrome, "New Window") && !offers(&chrome, "Open") && !offers(&[], "New Window"));
     }
 
     fn tile(id: &str, wins: &[isize]) -> Tile {

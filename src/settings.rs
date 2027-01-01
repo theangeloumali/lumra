@@ -194,6 +194,7 @@ static PAGES: [Page; 12] = [
                 Row { key: "dock.attention", label: "Apps that want attention hop", note: "And keep an orange dot until you look at them", kind: Switch(true), needs: "dock.enabled" },
                 Row { key: "dock.questions", label: "Show waiting admin prompts", note: "A shield, until you answer", kind: Switch(true), needs: "dock.enabled" },
                 under("dock.enabled", row("dock.background", "Grey dot for apps that run without a window", Switch(true))),
+                Row { key: "dock.app_actions", label: "An app's own actions in its menu", note: "Such as a new private window, as on the taskbar", kind: Switch(true), needs: "dock.enabled" },
             ],
         ],
     },

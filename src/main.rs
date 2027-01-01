@@ -66,6 +66,7 @@ mod stack;
 mod switcher;
 mod sys;
 mod taskbar;
+mod tasks;
 mod trace;
 mod tray;
 mod walls;

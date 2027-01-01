@@ -158,13 +158,14 @@ fn me() -> Option<String> {
     std::env::current_exe().ok().map(|p| p.to_string_lossy().to_lowercase())
 }
 
+pub fn told_id(h: HWND) -> Option<String> {
+    let id = unsafe { SHGetPropertyStoreForWindow::<IPropertyStore>(h).and_then(|s| s.GetValue(&PKEY_AppUserModel_ID)) };
+    id.ok().map(|v| v.to_string()).filter(|s| !s.is_empty())
+}
+
 fn identity(h: HWND) -> (Option<String>, Option<String>) {
     unsafe {
-        let mut id = SHGetPropertyStoreForWindow::<IPropertyStore>(h)
-            .and_then(|s| s.GetValue(&PKEY_AppUserModel_ID))
-            .ok()
-            .map(|v| v.to_string())
-            .filter(|s| !s.is_empty());
+        let mut id = told_id(h);
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
         let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {

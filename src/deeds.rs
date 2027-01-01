@@ -543,6 +543,22 @@ pub fn open(paths: Vec<PathBuf>) {
     });
 }
 
+pub fn empty_bin() {
+    if only_told("Empty the Recycle Bin") {
+        return;
+    }
+    std::thread::spawn(|| {
+        let _ = unsafe { OleInitialize(None) };
+        let _ = empty(None);
+        unsafe { OleUninitialize() };
+    });
+}
+
+fn empty(drive: Option<&str>) -> Result<()> {
+    let drive = drive.map(HSTRING::from);
+    unsafe { SHEmptyRecycleBinW(None, drive.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())), 0) }
+}
+
 /// Windows' own window with everything about a file.
 pub fn properties(owner: HWND, p: &Path) {
     if only_told(&format!("Properties {p:?}")) {
@@ -926,5 +942,54 @@ mod tests {
         back(&d);
         assert_eq!(std::fs::read(&a).unwrap(), b"one.txt");
         assert_eq!(std::fs::read(sub.join("three.txt")).unwrap(), b"two\\three.txt");
+    }
+
+    fn in_bin_of(drive: &str) -> i64 {
+        let mut i = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };
+        unsafe { SHQueryRecycleBinW(&HSTRING::from(drive), &mut i) }.unwrap();
+        i.i64NumItems
+    }
+
+    fn answer(button: MESSAGEBOX_RESULT) {
+        unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+            let mut pid = 0;
+            let mut class = [0u16; 16];
+            let n = unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); GetClassNameW(h, &mut class) } as usize;
+            if pid == std::process::id() && String::from_utf16_lossy(&class[..n]) == "#32770" && unsafe { IsWindowVisible(h) }.as_bool() {
+                unsafe { *(l.0 as *mut HWND) = h };
+            }
+            true.into()
+        }
+        for _ in 0..100 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let mut question = HWND::default();
+            let _ = unsafe { EnumWindows(Some(each), LPARAM(&raw mut question as isize)) };
+            if !question.is_invalid() {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                unsafe { PostMessageW(Some(question), WM_COMMAND, WPARAM(button.0 as usize), LPARAM(0)) }.unwrap();
+                return;
+            }
+        }
+        panic!("Windows did not ask");
+    }
+
+    #[test]
+    #[ignore = "empties the real bin of the drive with the temp folder, which must not be C: and must have nothing in its bin"]
+    fn the_bin_is_emptied_only_after_a_yes() {
+        let t = Temp::new("empty");
+        let drive: String = t.0.to_str().unwrap().chars().take(3).collect();
+        assert!(!drive.eq_ignore_ascii_case("C:\\"));
+        let _ = unsafe { OleInitialize(None) };
+        assert_eq!(in_bin_of(&drive), 0);
+        let other = in_bin_of("C:\\");
+        let (one, two) = (t.file("one.txt"), t.file("two.txt"));
+        assert!(really(What::Bin, &[&one, &two]).trouble.is_none());
+        assert_eq!(in_bin_of(&drive), 2);
+        for (button, left) in [(IDNO, 2), (IDYES, 0)] {
+            let asked = std::thread::spawn(move || answer(button));
+            let _ = empty(Some(&drive));
+            asked.join().unwrap();
+            assert_eq!((in_bin_of(&drive), in_bin_of("C:\\")), (left, other));
+        }
     }
 }
