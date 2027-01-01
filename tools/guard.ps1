@@ -29,7 +29,10 @@ function Assert-Ours([int[]]$more = @()) {
     $p = New-Object GD.W+P; [void][GD.W]::GetCursorPos([ref]$p)
     if (-not (Test-Ours ([GD.W]::WindowFromPoint($p)) $more)) { throw 'the pointer is not over a window of this test, so nothing was clicked' }
 }
-function Assert-OurKeys([int[]]$more = @()) { if (-not (Test-Ours ([GD.W]::GetForegroundWindow()) $more)) { throw 'the window in front is not part of this test, so no key was pressed' } }
+function Assert-OurKeys([int[]]$more = @()) {
+    $f = [GD.W]::GetForegroundWindow(); if (Test-Ours $f $more) { return }
+    $o = [uint32]0; [void][GD.W]::GetWindowThreadProcessId($f, [ref]$o); throw "a window of $((Get-Process -Id $o -ErrorAction SilentlyContinue).Name) is in front, which is not part of this test, so no key was pressed"
+}
 # Covers everything with our own wallpaper and waits until it is really on top.
 function Start-Cover([string]$Picture = '', [int]$Seconds = 30) {
     $more = if ($Picture) { "-Picture `"$Picture`"" } else { '' }

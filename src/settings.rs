@@ -281,6 +281,7 @@ static PAGES: [Page; 13] = [
         colour: [0.20, 0.60, 0.95],
         groups: &[
             &[
+                noted("From the Dock, the desktop and Windows+E", row("files.folders", "Open folders with", Pick("explorer", &[("explorer", "File Explorer"), ("files", "Files")]))),
                 row("files.view", "New windows open as", Pick("last", &[("last", "The last one was"), ("icons", "Icons"), ("list", "List"), ("columns", "Columns"), ("gallery", "Gallery")])),
                 row("files.start", "New windows show", Pick("home", &[("home", "Home"), ("desktop", "Desktop"), ("documents", "Documents"), ("downloads", "Downloads")])),
                 row("files.icon_size", "Size of the icons", slide(32.0, 160.0, 8.0, 64.0, ("Small", "Large"), plain)),
@@ -291,7 +292,7 @@ static PAGES: [Page; 13] = [
                 noted("The way to the folder, at the bottom. Click a part to go there", row("files.path_bar", "Path bar", Switch(true))),
                 noted("Ctrl+H", row("files.hidden", "Show hidden files", Switch(false))),
             ],
-            &[noted("Folders you added stay until you remove them", row("files.sidebar_hide", "Sidebar shows", Several(&crate::folder::SIDEBAR_LINES)))],
+            &[noted("Folders you added stay until you remove them", row("files.sidebar_hide", "Sidebar shows", Several(&crate::folder::SIDEBAR_LINES))), noted("Right-click a tag in the sidebar of Files to give it a name", row("files.tags_hide", "Tags to choose from", Several(&crate::tags::USUAL_NAMES)))],
         ],
     },
     Page {
@@ -1416,7 +1417,7 @@ mod tests {
 
     #[test]
     fn every_option_can_be_changed_here() {
-        let elsewhere = ["widgets.cards"];
+        let elsewhere = ["widgets.cards", "files.tag_names"];
         let c = Cfg::parse(cfg::DEFAULT);
         let mut missing: Vec<_> = c.all().map(|(k, _)| k).filter(|k| !elsewhere.contains(k) && !all().any(|r| r.key == *k)).collect();
         missing.sort();

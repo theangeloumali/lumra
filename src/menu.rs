@@ -7,7 +7,7 @@ use std::{
 use windows::{
     Win32::{
         Foundation::*,
-        Graphics::Direct2D::*,
+        Graphics::Direct2D::{Common::D2D1_COLOR_F, *},
         System::Threading::GetCurrentThreadId,
         UI::{
             Input::{KeyboardAndMouse::*, *},
@@ -16,6 +16,7 @@ use windows::{
     },
     core::*,
 };
+use windows_numerics::Vector2;
 
 pub type Action = Rc<dyn Fn()>;
 
@@ -24,6 +25,7 @@ pub struct Item {
     pub label: String,
     pub detail: String,
     pub on: bool,
+    pub dot: Option<D2D1_COLOR_F>,
     pub action: Option<Action>, // an item without an action is shown as plain information
 }
 
@@ -43,6 +45,10 @@ impl Item {
     }
     pub fn check(mut self, on: bool) -> Self {
         self.on = on;
+        self
+    }
+    pub fn dot(mut self, c: D2D1_COLOR_F) -> Self {
+        self.dot = Some(c);
         self
     }
     fn is_line(&self) -> bool {
@@ -133,6 +139,10 @@ fn paint(g: &Gfx, rt: &ID2D1RenderTarget, (w, h): (f32, f32), s: f32, corner: f3
             text(rt, &tick, "\u{E73E}", row(9.0 * s, 24.0 * s), main, Align::Left);
         }
         text(rt, &f, &i.label, row(indent * s, w - 14.0 * s), main, Align::Left);
+        if let Some(c) = i.dot {
+            let at = Vector2 { X: w - 20.0 * s, Y: y + ROW * s / 2.0 };
+            unsafe { rt.FillEllipse(&D2D1_ELLIPSE { point: at, radiusX: 5.5 * s, radiusY: 5.5 * s }, &brush(rt, c)?) };
+        }
         text(rt, &f, &i.detail, row(indent * s, w - 14.0 * s), if hot { &select_ink } else { &soft }, Align::Right);
         y += ROW * s;
     }

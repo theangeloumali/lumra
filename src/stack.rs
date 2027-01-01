@@ -145,7 +145,7 @@ pub fn menu(p: PathBuf) -> Vec<Entry> {
         Entry::new("Remove from Dock", move || change(&a, |_| false)),
         Entry::line(),
         Entry::new("Open in Files", move || browse(&b)),
-        Entry::new("Open in File Explorer", move || deeds::open(vec![c.clone()])),
+        Entry::new("Open in File Explorer", move || deeds::in_explorer(&c)),
     ]);
     v
 }

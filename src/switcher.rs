@@ -4,12 +4,7 @@
 //! Windows keeps these keys for itself and refuses to register them as shortcuts (RegisterHotKey fails with 1409, already
 //! registered). So a low-level keyboard hook takes the Tab key away while Alt or a Windows key is down. That hook does as
 //! little as possible:
-//! - It only looks at Alt, Tab and the Windows keys, and while switching also at Shift, Escape, Left, Right, Q and H. While
-//!   a Windows key is down it notes that another key came, not which one. All other keys are passed on untouched. No key is
-//!   ever stored, logged or sent anywhere, only the time of the last call is kept.
 //! - It has a thread of its own that does nothing else, so our drawing can never slow down typing.
-//! - Alt and the Windows keys are always passed on, so they cannot get stuck, and Windows+L, Windows+E and all others work
-//!   as ever. See `MASK` for the menu that would open without it.
 //! - When none of the three is wanted, and in front of a full-screen app unless `fullscreen = true`, there is no hook at
 //!   all and Windows does everything itself again.
 //!
@@ -58,6 +53,7 @@ static WANT: AtomicU8 = AtomicU8::new(0); // which keys are ours: TAB, START and
 const TAB: u8 = 1; // Alt+Tab
 const START: u8 = 2; // a Windows key on its own
 const VIEW: u8 = 4; // Windows+Tab
+const EXPLORE: u8 = 8;
 static ON: AtomicBool = AtomicBool::new(false); // switching. Set by the hook, ended early by the main thread (a mouse click)
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -72,10 +68,11 @@ enum Act {
     Hide,
     Start,
     View,
+    Files,
 }
 
-const ACTS: [Act; 10] = [Act::Next, Act::Back, Act::Right, Act::Left, Act::Go, Act::Cancel, Act::Quit, Act::Hide, Act::Start, Act::View];
-const OURS: [VIRTUAL_KEY; 6] = [VK_TAB, VK_ESCAPE, VK_LEFT, VK_RIGHT, VK_Q, VK_H];
+const ACTS: [Act; 11] = [Act::Next, Act::Back, Act::Right, Act::Left, Act::Go, Act::Cancel, Act::Quit, Act::Hide, Act::Start, Act::View, Act::Files];
+const OURS: [VIRTUAL_KEY; 7] = [VK_TAB, VK_ESCAPE, VK_LEFT, VK_RIGHT, VK_Q, VK_H, VK_E];
 
 fn is_alt(k: VIRTUAL_KEY) -> bool {
     matches!(k, VK_MENU | VK_LMENU | VK_RMENU)
@@ -178,6 +175,7 @@ impl Keys {
         r.act = match k {
             VK_TAB if self.alt && want & TAB != 0 && (self.on || !m.ctrl && !m.win) => Some(if m.shift { Act::Back } else { Act::Next }),
             VK_TAB if self.win && want & VIEW != 0 && !m.alt && !m.ctrl && !ours => Some(Act::View),
+            VK_E if self.win && want & EXPLORE != 0 && !m.alt && !m.ctrl && !m.shift && !ours => Some(Act::Files),
             VK_LEFT if self.on => Some(Act::Left),
             VK_RIGHT if self.on => Some(Act::Right),
             VK_ESCAPE if self.on && !ours => Some(Act::Cancel),
@@ -196,7 +194,7 @@ impl Keys {
                 r.mask = m.shift && !ours; // Alt+Shift on its own changes the keyboard language
             }
             Some(Act::Cancel) => self.on = false,
-            Some(Act::View) => self.viewed = true,
+            Some(Act::View | Act::Files) => self.viewed = true,
             _ => {}
         }
         r
@@ -271,7 +269,7 @@ pub fn apply() {
         let free = !d.covered.get() || c.b("switcher.fullscreen", false);
         let bit = |on: bool, b: u8| if on && free { b } else { 0 };
         let start = c.b("search.enabled", true) && matches!(c.s("search.windows_key", "apps").as_str(), "apps" | "search");
-        let all = bit(c.b("switcher.enabled", true), TAB) | bit(start, START) | bit(c.b("overview.enabled", true), VIEW);
+        let all = bit(c.b("switcher.enabled", true), TAB) | bit(start, START) | bit(c.b("overview.enabled", true), VIEW) | bit(c.s("files.folders", "explorer") == "files", EXPLORE);
         WANT.store(all, Relaxed);
         if all & TAB == 0 {
             end(d);
@@ -343,6 +341,10 @@ pub fn key(w: WPARAM, l: LPARAM) {
     match act {
         Act::Start => return crate::windows_key(),
         Act::View => return crate::overview::toggle(),
+        Act::Files => {
+            nudge();
+            return crate::own::FILES.open(0);
+        }
         _ => {}
     }
     let Some(s) = DESK.with(|d| {
@@ -375,7 +377,7 @@ pub fn key(w: WPARAM, l: LPARAM) {
         Act::Cancel => s.cancel(),
         Act::Quit => s.each(apps::close),
         Act::Hide => s.each(|h| apps::show(h, SW_MINIMIZE)),
-        Act::Start | Act::View => {}
+        Act::Start | Act::View | Act::Files => {}
     }
 }
 
@@ -935,6 +937,26 @@ mod tests {
         p.press(VK_LWIN).tap(VK_TAB).release(VK_LWIN).tap(VK_LWIN);
         assert!(p.acts().is_empty() && p.below().contains(&(VK_TAB, true)), "not wanted, so Windows gets it");
         p.rest();
+    }
+
+    #[test]
+    fn windows_and_e_open_files_when_wanted() {
+        let mut p = Pc::default();
+        p.press(WIN).tap(VK_E).release(WIN);
+        assert!(p.acts().is_empty() && p.below().contains(&(VK_E, true)), "not wanted, so Windows gets it");
+        p.want |= EXPLORE;
+        p.press(WIN).press(VK_E).press(VK_E).release(VK_E).release(WIN);
+        assert_eq!((p.acts(), p.below()), (vec![Files], QUIET_WIN.to_vec()));
+        p.rest();
+        p.press(WIN).press(VK_E).release(WIN).release(VK_E).tap(WIN);
+        assert_eq!(p.acts(), [Files, Start]);
+        p.below();
+        p.tap(VK_E);
+        assert_eq!(p.below(), [(VK_E, true), (VK_E, false)]);
+        for k in [VK_LCONTROL, VK_LSHIFT, VK_LMENU] {
+            p.press(k).press(WIN).tap(VK_E).release(WIN).release(k);
+            assert!(p.acts().is_empty() && p.below().contains(&(VK_E, true)));
+        }
     }
 
     const WIN: VIRTUAL_KEY = VK_LWIN;

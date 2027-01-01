@@ -35,6 +35,7 @@ mod hook;
 mod hue;
 mod hush;
 mod icons;
+mod info;
 mod island;
 mod lens;
 mod curtain;
@@ -44,6 +45,7 @@ mod menu;
 mod month;
 mod nets;
 mod notes;
+mod opener;
 mod overview;
 mod own;
 mod pace;
@@ -66,6 +68,7 @@ mod signs;
 mod stack;
 mod switcher;
 mod sys;
+mod tags;
 mod taskbar;
 mod tasks;
 mod trace;
@@ -251,6 +254,7 @@ pub fn apply_settings() {
     switcher::apply();
     desk::apply();
     banner::apply();
+    opener::apply();
     game::apply();
     app().follow_glass();
     relayout();
@@ -618,6 +622,7 @@ fn run() -> Result<i32> {
         hush::restore(); // in case the last copy could not
         game::restore();
         banner::apply();
+        opener::apply();
         full::start();
         SetTimer(Some(main), TICK, 2000, None);
         let mut msg = MSG::default();
@@ -691,9 +696,11 @@ fn main() -> Result<()> {
             Some("lock-picture") => return lock::set(), // the same, see lock.rs
             Some("folder-ask") => return stack::choose(), // the same, see stack.rs
             Some("lock-restore") => return lock::restore(),
+            Some("folders-restore") => return Ok(opener::give_back()),
             Some("activity") => return activity::run(args.get(1).and_then(|p| p.parse().ok()).unwrap_or(0)),
             Some("preview") => return preview::run(args.get(1).map(String::as_str)),
-            Some("files") => return browse::run(args.get(1).map(Into::into)),
+            Some("info") => return args.get(1).map_or(Ok(()), |p| info::run(p.as_ref())),
+            Some("files") => return browse::run(args.get(1).map(|a| opener::folder_of(a))),
             Some("settings") => return settings::run(args.get(1).and_then(|p| p.parse().ok()).unwrap_or(0)),
             Some("/s" | "/S") => return curtain::run(), // Windows starts a screen saver like this
             _ => {}

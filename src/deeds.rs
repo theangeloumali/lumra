@@ -569,6 +569,13 @@ pub fn properties(owner: HWND, p: &Path) {
     let _ = unsafe { ShellExecuteExW(&mut i) };
 }
 
+pub fn in_explorer(dir: &Path) {
+    if !only_told(&format!("Open {dir:?} in File Explorer")) {
+        let dir = dir.display().to_string();
+        crate::apps::run("explorer.exe", &if dir.ends_with('\\') { dir } else { format!("\"{dir}\"") });
+    }
+}
+
 /// Shows a file in File Explorer.
 pub fn reveal(p: &Path) {
     if !only_told(&format!("Show {p:?}")) {

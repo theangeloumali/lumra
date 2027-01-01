@@ -317,7 +317,9 @@ fn rows(l: &Look, v: &View, pics: &Pics, r: &Rows, mark: &dyn Fn(usize) -> Mark)
         picture(l, v, pics, r.dir, it, rect(x, y, x + n as f32, y + n as f32), n)?;
         let lit = m == Mark::Chosen && l.active;
         if !v.edit.as_ref().is_some_and(|e| m == Mark::Chosen && e.rel == it.rel) {
-            text(rt, &f, &it.name(), l.big(rect(c.left + 29.0, c.top, c.right - if it.dir { 18.0 } else { 6.0 }, c.bottom)), if lit { &select_ink } else { &ink }, Align::Left);
+            let (tags, right) = (v.tags_of(r.dir, it), c.right - if it.dir { 18.0 } else { 6.0 });
+            text(rt, &f, &it.name(), l.big(rect(c.left + 29.0, c.top, right - dots_width(tags.len()), c.bottom)), if lit { &select_ink } else { &ink }, Align::Left);
+            dots(l, tags, right, (c.top + c.bottom) / 2.0)?;
         }
         if it.dir {
             let y = (c.top + c.bottom) / 2.0;
@@ -340,7 +342,7 @@ pub fn columns_of(l: &Look, v: &View, pics: &Pics) -> Result<()> {
                 Some(it) if v.chosen.has(it) => Mark::Chosen,
                 _ => Mark::None,
             };
-            rows(l, v, pics, &Rows { area, dir: v.dir(), items: &v.items, scroll: v.scroll }, &mark)?;
+            rows(l, v, pics, &Rows { area, dir: v.base(), items: &v.items, scroll: v.scroll }, &mark)?;
         } else if let Some(p) = v.pane(k) {
             let mark = |i: usize| match &p.open {
                 _ if v.drop == Some(Zone::Pane(k, Some(i))) => Mark::Goal,
@@ -369,7 +371,7 @@ pub fn columns_of(l: &Look, v: &View, pics: &Pics) -> Result<()> {
 fn large_picture(l: &Look, v: &View, pics: &Pics, r: D2D_RECT_F) -> Result<()> {
     let Some((it, n)) = v.large(l.s) else { return Ok(()) };
     let b = l.big(r);
-    if let Some((p, true)) = pics.get(&large_wishes(v.dir(), it, n)) {
+    if let Some((p, true)) = pics.get(&large_wishes(v.base(), it, n)) {
         let (k, r) = (6.0 * l.s, b);
         let r = p.draw(l.rt, r, k, 1.0)?;
         unsafe { l.rt.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), radiusX: k, radiusY: k }, &l.tone(0.15)?, 1.0, None) };
@@ -378,7 +380,7 @@ fn large_picture(l: &Look, v: &View, pics: &Pics, r: D2D_RECT_F) -> Result<()> {
     let n = n.min(256);
     let side = (n as f32).min(b.right - b.left).min(b.bottom - b.top).round();
     let (x, y) = (((b.left + b.right - side) / 2.0).round(), ((b.top + b.bottom - side) / 2.0).round());
-    picture(l, v, pics, v.dir(), it, rect(x, y, x + side, y + side), n)
+    picture(l, v, pics, v.base(), it, rect(x, y, x + side, y + side), n)
 }
 
 fn facts(it: &Item, now: u64) -> Vec<(&'static str, String)> {
@@ -403,7 +405,13 @@ pub fn details(l: &Look, v: &View, pics: &Pics, r: D2D_RECT_F) -> Result<()> {
         Some(it) => {
             large_picture(l, v, pics, stage)?;
             let n = v.chosen.len();
-            if n > 1 { (format!("{} selected", count_text(n)), vec![]) } else { (it.name(), facts(it, l.now)) }
+            if n > 1 {
+                (format!("{} selected", count_text(n)), vec![])
+            } else {
+                let tags: Vec<String> = v.tags_of(v.base(), it).iter().map(|t| t.name()).collect();
+                let tags = (!tags.is_empty()).then(|| ("Tags", tags.join(", ")));
+                (it.name(), facts(it, l.now).into_iter().chain(tags).collect())
+            }
         }
         None => {
             let n = (128.0 * s).ceil() as i32;
@@ -452,7 +460,7 @@ pub fn gallery_of(l: &Look, v: &View, pics: &Pics) -> Result<()> {
             unsafe { rt.FillRoundedRectangle(&l.round(rect(c.left + 3.0, c.top + 1.0, c.right - 3.0, c.bottom - 1.0), 9.0), b) };
         }
         let (x, y) = (((c.left + c.right) / 2.0 * s - n as f32 / 2.0).round(), ((c.top + c.bottom) / 2.0 * s - n as f32 / 2.0).round());
-        picture(l, v, pics, v.dir(), it, rect(x, y, x + n as f32, y + n as f32), n)?;
+        picture(l, v, pics, v.base(), it, rect(x, y, x + n as f32, y + n as f32), n)?;
     }
     edit_box(l, v)
 }

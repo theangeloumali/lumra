@@ -30,8 +30,8 @@ pub fn faded(c: D2D1_COLOR_F, a: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F { a, ..c }
 }
 
-fn of(name: &str, light: bool) -> Hue {
-    let colour = match name {
+pub fn named(name: &str) -> Option<D2D1_COLOR_F> {
+    Some(match name {
         "blue" => rgba(0.0, 0.48, 1.0, 1.0),
         "purple" => rgba(0.58, 0.32, 0.80, 1.0),
         "pink" => rgba(0.91, 0.25, 0.53, 1.0),
@@ -39,10 +39,14 @@ fn of(name: &str, light: bool) -> Hue {
         "orange" => rgba(0.89, 0.42, 0.07, 1.0),
         "yellow" => rgba(0.98, 0.78, 0.16, 1.0),
         "green" => rgba(0.20, 0.58, 0.24, 1.0),
-        _ => {
-            let (accent, accent_ink) = if light { (rgba(0.30, 0.30, 0.33, 1.0), rgba(1.0, 1.0, 1.0, 1.0)) } else { (rgba(0.91, 0.91, 0.93, 1.0), rgba(0.0, 0.0, 0.0, 0.88)) };
-            return Hue { select: App::ink_on(light, if light { 0.13 } else { 0.18 }), select_ink: App::ink_on(light, 1.0), accent, accent_ink, switch: rgba(0.20, 0.72, 0.35, 1.0) };
-        }
+        _ => return None,
+    })
+}
+
+fn of(name: &str, light: bool) -> Hue {
+    let Some(colour) = named(name) else {
+        let (accent, accent_ink) = if light { (rgba(0.30, 0.30, 0.33, 1.0), rgba(1.0, 1.0, 1.0, 1.0)) } else { (rgba(0.91, 0.91, 0.93, 1.0), rgba(0.0, 0.0, 0.0, 0.88)) };
+        return Hue { select: App::ink_on(light, if light { 0.13 } else { 0.18 }), select_ink: App::ink_on(light, 1.0), accent, accent_ink, switch: rgba(0.20, 0.72, 0.35, 1.0) };
     };
     let ink = if name == "yellow" { rgba(0.0, 0.0, 0.0, 0.88) } else { rgba(1.0, 1.0, 1.0, 1.0) };
     Hue { select: colour, select_ink: ink, accent: colour, accent_ink: ink, switch: colour }

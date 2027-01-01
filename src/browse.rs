@@ -7,7 +7,7 @@ use crate::{
     field::{Did, Field},
     files::*,
     folder::*,
-    icons,
+    icons, info,
     menu::{At, Item as Entry},
     own::{self, FILES, Frame, Inside},
     panes::{MOST_TABS, SMALL},
@@ -15,6 +15,7 @@ use crate::{
     peek::Peek,
     pics::{Pics, is_image, large_wishes, wishes},
     settings,
+    tags::{self, Tag, Tags},
     win::*,
 };
 use std::{
@@ -175,9 +176,9 @@ impl Inside for Browse {
         // What one sees comes first, then the page before and the one after it.
         let (seen, near) = (v.seen(), v.near());
         let around = seen.clone().chain(seen.end..near.end).chain(near.start..seen.start);
-        let mut all: Vec<_> = around.filter_map(|i| v.items.get(i)).flat_map(|i| wishes(v.dir(), i, n)).collect();
+        let mut all: Vec<_> = around.filter_map(|i| v.items.get(i)).flat_map(|i| wishes(v.base(), i, n)).collect();
         if let Some((i, n)) = v.large(a.scale) {
-            all.splice(0..0, large_wishes(v.dir(), i, n).into_iter().rev());
+            all.splice(0..0, large_wishes(v.base(), i, n).into_iter().rev());
         }
         let small = (SMALL * a.scale).ceil() as i32;
         for p in v.before.iter().chain(&v.next) {
@@ -196,8 +197,9 @@ impl Inside for Browse {
     fn settings(&self) {
         let now = Prefs::of(&app().cfg());
         let was = std::mem::replace(&mut self.view.borrow_mut().prefs, now.clone());
-        if was.not_in_sidebar != now.not_in_sidebar {
-            self.sidebar();
+        self.sidebar();
+        if matches!(self.view.borrow().place, Some(Place::Tag(_))) {
+            self.read(true);
         }
         if was.icon != now.icon {
             self.pics.clear();
@@ -460,7 +462,7 @@ impl Browse {
             if l.done {
                 let v = &mut *v;
                 v.chosen.keep(&old, &v.items);
-                if v.edit.as_ref().is_some_and(|e| !v.items.iter().any(|i| i.rel == e.rel)) {
+                if v.edit.as_ref().is_some_and(|e| e.tag.is_none() && !v.items.iter().any(|i| i.rel == e.rel)) {
                     v.edit = None;
                 }
             }
@@ -486,7 +488,7 @@ impl Browse {
         let all: std::collections::HashSet<&OsString> = v.items.iter().map(|i| &i.rel).collect();
         let here: Vec<OsString> = t.choose.into_iter().filter(|n| all.contains(n)).collect();
         if t.rename && here.len() == 1 && v.edit.is_none() {
-            v.edit = Some(Edit { field: Field::name(&here[0].to_string_lossy(), true), rel: here[0].clone() });
+            v.edit = Some(Edit { field: Field::name(&here[0].to_string_lossy(), true), rel: here[0].clone(), tag: None });
         }
         if !here.is_empty() {
             v.chosen.only(here);
@@ -511,6 +513,9 @@ impl Browse {
         self.looked.set(Some(Instant::now()));
         let to = self.hwnd().0 as isize;
         std::thread::spawn(move || {
+            if tags::follow().unwrap_or(false) {
+                own::tell_settings();
+            }
             let all = Box::into_raw(Box::new(drives()));
             if unsafe { PostMessageW(Some(HWND(to as *mut _)), DRIVES, WPARAM(0), LPARAM(all as isize)) }.is_err() {
                 drop(unsafe { Box::from_raw(all) });
@@ -521,7 +526,10 @@ impl Browse {
     fn sidebar(&self) {
         let cloud = known(&FOLDERID_SkyDrive);
         let mut v = self.view.borrow_mut();
-        v.side = sidebar(&v.usual, &added().unwrap_or_default(), cloud.as_deref(), &self.drives.borrow(), &v.prefs.not_in_sidebar);
+        if let Ok(t) = Tags::shown(&app().cfg()) {
+            v.tags = t;
+        }
+        v.side = sidebar(&v.usual, &added().unwrap_or_default(), cloud.as_deref(), &self.drives.borrow(), &v.tags.used(), &v.prefs.not_in_sidebar);
         v.hover = None;
         v.hold();
         drop(v);
@@ -625,7 +633,7 @@ impl Browse {
             let Some(p) = v.place.clone() else { return };
             (p, v.chosen.of(&v.items).cloned().collect::<Vec<_>>())
         };
-        let Some(dir) = place.dir() else {
+        let Some(dir) = place.base() else {
             for i in picked.iter().take(10) {
                 let id = i.rel.to_string_lossy();
                 if !deeds::only_told(&format!("Open {id}")) {
@@ -660,7 +668,7 @@ impl Browse {
     /// What is chosen, as it was when it was read. The plan compares it with what is there when it is carried out.
     fn picked(&self) -> Vec<Thing> {
         let v = self.view.borrow();
-        let Some(dir) = v.dir() else { return vec![] };
+        let Some(dir) = v.base() else { return vec![] };
         v.chosen.of(&v.items).map(|i| Thing { path: dir.join(&i.rel), dir: i.dir, born: i.born }).collect()
     }
 
@@ -707,8 +715,8 @@ impl Browse {
         if let Some(dir) = self.dir() {
             let here = d.made.iter().filter(|p| p.parent().is_some_and(|p| same(p, &dir))).filter_map(|p| p.file_name()).map(Into::into).collect();
             *self.then.borrow_mut() = Some(Then { choose: here, scroll: Some(self.view.borrow().scroll).filter(|_| d.made.is_empty()), rename: d.folder });
-            self.read(true);
         }
+        self.read(true);
         self.look_at_drives();
         if let Some(t) = d.trouble {
             self.say(&t);
@@ -773,8 +781,8 @@ impl Browse {
         {
             let mut v = self.view.borrow_mut();
             let one = v.chosen.of(&v.items).next().filter(|_| v.chosen.len() == 1).map(|i| (i.rel.clone(), i.name(), i.dir));
-            let (Some((rel, name, dir)), Some(_)) = (one, v.dir()) else { return };
-            v.edit = Some(Edit { field: Field::name(&name, dir), rel });
+            let (Some((rel, name, dir)), Some(_)) = (one, v.base()) else { return };
+            v.edit = Some(Edit { field: Field::name(&name, dir), rel, tag: None });
             v.finding = false;
         }
         let at = self.view.borrow().chosen.at(&self.view.borrow().items);
@@ -787,6 +795,13 @@ impl Browse {
     /// Ends the writing of a name. A name that Windows does not take can be corrected, unless one went on to something else.
     fn renamed(&self, stay: bool) {
         let Some(e) = self.view.borrow().edit.clone() else { return };
+        if let Some(t) = e.tag {
+            self.view.borrow_mut().edit = None;
+            return match t.rename(&e.field.text()) {
+                Ok(()) => own::tell_settings(),
+                Err(_) => self.say("The settings cannot be changed right now."),
+            };
+        }
         let (old, new) = (Path::new(&e.rel).file_name().unwrap_or_default().to_os_string(), e.field.text());
         let good = deeds::good_name(&new);
         if let (Err(t), true) = (&good, stay) {
@@ -795,7 +810,7 @@ impl Browse {
         let thing = {
             let mut v = self.view.borrow_mut();
             v.edit = None;
-            v.items.iter().find(|i| i.rel == e.rel).zip(v.dir()).map(|(i, d)| Thing { path: d.join(&i.rel), dir: i.dir, born: i.born })
+            v.items.iter().find(|i| i.rel == e.rel).zip(v.base()).map(|(i, d)| Thing { path: d.join(&i.rel), dir: i.dir, born: i.born })
         };
         match (good, thing) {
             (Ok(n), Some(t)) if n != old => self.act(move || Plan { what: What::Rename(n), things: vec![t] }, false),
@@ -815,6 +830,47 @@ impl Browse {
         let _ = std::fs::write(added_file(), all.iter().map(|p| format!("{}\n", p.display())).collect::<String>());
         self.sidebar();
         let _ = self.render();
+    }
+
+    fn name_tag(&self, tag: Tag) {
+        {
+            let mut v = self.view.borrow_mut();
+            v.edit = Some(Edit { field: Field::name(&tag.name(), true), rel: OsString::new(), tag: Some(tag) });
+            v.finding = false;
+        }
+        let _ = self.render();
+    }
+
+    fn tag_menu(self: &Rc<Self>) {
+        let was: Vec<PathBuf> = self.picked().into_iter().map(|t| t.path).collect();
+        let v = self.view.borrow();
+        let one = |t: &Tag| {
+            let (me, was, t) = (self.clone(), was.clone(), *t);
+            let on = v.tags.all_have(&was, t);
+            let turn = move || match tags::turn(&was, t) {
+                Ok(()) => own::tell_settings(),
+                Err(_) => me.say("The list of tags cannot be changed right now."),
+            };
+            Entry::new(&t.name(), turn).check(on).dot(t.colour())
+        };
+        let mut m: Vec<Entry> = v.prefs.offered.iter().map(one).collect();
+        m.push(Entry::line());
+        m.push(Entry::new("Choose Tags...", || settings::open(settings::FILES)));
+        drop(v);
+        let mut p = POINT::default();
+        let _ = unsafe { GetCursorPos(&mut p) };
+        let _ = app().menu().show(At::Below(p.x, p.y), m);
+    }
+
+    fn info(&self) {
+        let picked = self.picked();
+        if picked.len() > 10 {
+            return self.say("Not more than 10 at once.");
+        }
+        picked.iter().for_each(|t| info::open(&t.path));
+        if let Some(d) = self.dir().filter(|_| picked.is_empty()) {
+            info::open(&d);
+        }
     }
 
     /// The menu of the right button.
@@ -840,6 +896,13 @@ impl Browse {
                     m.push(Entry::new("Open in New Window", move || window(Some(&other))));
                     m.push(Entry::line());
                 }
+                if let Some(t) = line.tag() {
+                    m.push(Entry::new("Rename Tag...", move || me.name_tag(t)));
+                    m.push(Entry::new("Choose Tags...", || settings::open(settings::FILES)));
+                    drop(v);
+                    let _ = app().menu().show(at, m);
+                    return;
+                }
                 let hidden = crate::game::turned(v.prefs.not_in_sidebar.clone(), &line.key());
                 match line.to {
                     Some(Place::Dir(p)) if line.own => m.push(Entry::new("Remove from Sidebar", move || me.favourite(&p, false))),
@@ -851,11 +914,13 @@ impl Browse {
                 }
                 m.push(Entry::new("Choose What Is Here...", || settings::open(settings::FILES)));
             }
-            Some(Zone::Item(_)) if v.dir().is_none() => m.push(e("Open", "Enter", |me| me.open())),
+            Some(Zone::Item(_)) if v.base().is_none() => m.push(e("Open", "Enter", |me| me.open())),
             Some(Zone::Item(_)) => {
                 let one = v.chosen.of(&v.items).next().filter(|_| v.chosen.len() == 1);
                 m.push(e("Open", "Enter", |me| me.open()));
                 m.push(e("Quick Look", "Space", |me| me.peek()));
+                m.push(e("Get Info", "Ctrl+I", |me| me.info()));
+                m.push(e("Tags...", "", |me| me.tag_menu()));
                 if PREVIEW && one.is_some_and(|i| is_image(i) || i.ending() == "pdf") {
                     m.push(e("Open in Preview", "", |me| if let Some(t) = me.picked().first() { preview(&t.path) }));
                 }
@@ -888,6 +953,7 @@ impl Browse {
             }
             Some(Zone::Blank) if v.dir().is_some() => {
                 m.push(e("New Folder", "Ctrl+Shift+N", |me| me.new_folder()));
+                m.push(e("Get Info", "Ctrl+I", |me| me.info()));
                 if deeds::has_clip() {
                     m.push(e("Paste", "Ctrl+V", |me| me.paste()));
                 }
@@ -900,7 +966,7 @@ impl Browse {
                 m.push(e("Show Path Bar", "", |me| me.toggle_path_bar()).check(v.prefs.path_bar));
                 m.push(Entry::new("Files Settings...", || settings::open(settings::FILES)));
                 m.push(Entry::line());
-                m.push(e("Open in File Explorer", "", |me| if let Some(d) = me.dir() { deeds::open(vec![d]) }));
+                m.push(e("Open in File Explorer", "", |me| if let Some(d) = me.dir() { deeds::in_explorer(&d) }));
                 m.push(e("Properties", "", |me| if let Some(d) = me.dir() { deeds::properties(me.hwnd(), &d) }));
             }
             _ => return,
@@ -1133,7 +1199,10 @@ impl Browse {
             v.chosen.at(&v.items).and_then(|i| v.items.get(i)).filter(|i| v.chosen.has(i)).or_else(|| v.chosen.of(&v.items).next()).cloned()
         };
         match (one, self.peek.get()) {
-            (Some(i), Some(p)) => drop(p.show(self.dir().as_deref(), &i)),
+            (Some(i), Some(p)) => {
+                let base = self.view.borrow().base().map(Path::to_path_buf);
+                let _ = p.show(base.as_deref(), &i);
+            }
             _ => self.close_peek(),
         }
     }
@@ -1235,6 +1304,7 @@ impl Browse {
             }
             VK_F if ctrl => self.search(true),
             VK_H if ctrl => self.toggle_hidden(),
+            VK_I if ctrl => self.info(),
             VK_N if ctrl && !shift => window(self.view.borrow().dir()),
             VK_W if ctrl => {
                 let tab = self.view.borrow().tab;
@@ -1483,7 +1553,7 @@ impl Browse {
                 return self.close_tab(i);
             }
             match z {
-                Some(Zone::Item(i)) => v.items.get(i).filter(|i| i.dir).and_then(|i| Some(v.dir()?.join(&i.rel))),
+                Some(Zone::Item(i)) => v.items.get(i).filter(|i| i.dir).and_then(|i| Some(v.base()?.join(&i.rel))),
                 Some(Zone::Pane(k, Some(i))) => v.pane(k).and_then(|p| p.items.get(i).filter(|i| i.dir).map(|i| p.place.join(&i.rel))),
                 Some(Zone::Side(i)) => v.side.get(i).and_then(|l| l.to.as_ref()?.dir()).map(Into::into),
                 Some(Zone::Crumb(i)) => v.crumbs.get(i).filter(|c| c.dir).and_then(|c| c.to.dir()).map(Into::into),

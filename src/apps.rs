@@ -290,8 +290,9 @@ pub fn open(what: &str) {
     } else {
         what.to_string()
     };
+    let verb = if opens_a_folder(&path) { PCWSTR::null() } else { w!("open") };
     unsafe {
-        ShellExecuteW(None, w!("open"), PCWSTR(wide(&path).as_ptr()), None, None, SW_SHOWNORMAL);
+        ShellExecuteW(None, verb, PCWSTR(wide(&path).as_ptr()), None, None, SW_SHOWNORMAL);
     }
     if let Some(d) = crate::app::ready().then(|| crate::app::app().dock.get()).flatten() {
         d.launching(what);
@@ -353,6 +354,13 @@ unsafe fn pixels(bmp: HBITMAP) -> Option<Pixels> {
     }
 }
 
+fn opens_a_folder(path: &str) -> bool {
+    match path.strip_prefix("shell:") {
+        Some(known) => !known.starts_with("AppsFolder\\"),
+        None => std::path::Path::new(path).is_dir(),
+    }
+}
+
 /// Starts a program by file name, with optional arguments.
 pub fn run(exe: &str, args: &str) {
     unsafe {
@@ -363,6 +371,13 @@ pub fn run(exe: &str, args: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_opens_with_what_the_user_chose() {
+        for (path, folder) in [("shell:Downloads", true), ("C:\\Windows", true), ("shell:AppsFolder\\Chrome", false), ("C:\\Windows\\explorer.exe", false)] {
+            assert_eq!(opens_a_folder(path), folder, "{path}");
+        }
+    }
 
     fn catalog(all: &[(&str, &str, &str, bool)]) -> Catalog {
         let mut c = Catalog::default();

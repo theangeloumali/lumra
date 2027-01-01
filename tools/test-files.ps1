@@ -11,6 +11,9 @@ Add-Type -Namespace FT -Name W -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
 [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, UIntPtr e);
 [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
 public struct R { public int L, T, R2, B; }
 "@
@@ -40,12 +43,23 @@ function Click($p) { $h = [GD.W]::FindWindow('LumraWindow', $script:title); fore
 function Double($p) { foreach ($m in 0x201, 0x202, 0x203, 0x202) { Send $m $p }; Start-Sleep -Milliseconds 200 }
 function Key($k) { [void][FT.W]::PostMessage([GD.W]::FindWindow('LumraWindow', $script:title), 0x100, [IntPtr]$k, [IntPtr]0); Start-Sleep -Milliseconds 120 }
 function Type-Text($t) { foreach ($c in $t.ToCharArray()) { [void][FT.W]::PostMessage([GD.W]::FindWindow('LumraWindow', $script:title), 0x102, [IntPtr][int]$c, [IntPtr]0) }; Start-Sleep -Milliseconds 150 }
+function To-Front {
+    $h = [GD.W]::FindWindow('LumraWindow', $script:title); if ([GD.W]::GetForegroundWindow() -eq $h) { return }
+    $r = New-Object FT.W+R; [void][FT.W]::GetWindowRect($h, [ref]$r); $was = New-Object GD.W+P; [void][GD.W]::GetCursorPos([ref]$was)
+    [void][FT.W]::SetCursorPos($r.L + (Scaled 150), $r.T + (Scaled 18)); Start-Sleep -Milliseconds 100; Assert-Ours
+    foreach ($m in 2, 4) { [FT.W]::mouse_event($m, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }
+    [void][FT.W]::SetCursorPos($was.X, $was.Y); Start-Sleep -Milliseconds 150
+}
 function Chord([byte[]]$keys) {
-    [void][FT.W]::SetForegroundWindow([GD.W]::FindWindow('LumraWindow', $script:title)); Start-Sleep -Milliseconds 100; Assert-OurKeys
+    To-Front; Assert-OurKeys
     foreach ($k in $keys) { [FT.W]::keybd_event($k, 0, 0, [UIntPtr]::Zero) }
     [array]::Reverse($keys); foreach ($k in $keys) { [FT.W]::keybd_event($k, 0, 2, [UIntPtr]::Zero) }
     Start-Sleep -Milliseconds 200
 }
+function Menu { $m = [IntPtr]::Zero; while (($m = [FT.W]::FindWindowEx([IntPtr]::Zero, $m, 'LumraWindow', 'lumra menu')) -ne [IntPtr]::Zero) { if ([GD.W]::IsWindowVisible($m)) { return $m } } }
+function Choose($n) { if (-not (Until { [bool](Menu) })) { throw 'no menu is open' }; $m = Menu; foreach ($k in @(0x28) * $n + 0x0D) { [void][FT.W]::PostMessage($m, 0x100, [IntPtr]$k, [IntPtr]0) }; Start-Sleep -Milliseconds 300 }
+function Right($p) { foreach ($m in 0x204, 0x205) { Send $m $p }; Start-Sleep -Milliseconds 150 }
+function Tagged { Get-Content "$dir\files-tags.txt" -Raw -ErrorAction SilentlyContinue }
 function Picture($name) {
     if (-not $Shots) { return }
     New-Item -ItemType Directory -Force $Shots | Out-Null
@@ -83,16 +97,24 @@ try {
     Start-Sleep -Milliseconds 400; Click (File 'renamed.txt'); Key 0x71; Type-Text 'a?b'; Key 0x0D; Check 'a name that Windows forbids is not taken' ((List)[0] -match 'edit=true' -and (Test-Path "$files\renamed.txt")) (List)[0]; Key 0x1B
     # copies, with a clipboard of the test
     Click (File 'renamed.txt'); Chord 0x11, 0x43; Chord 0x11, 0x56; Check 'copy and paste make a copy' (Until { Test-Path "$files\renamed copy.txt" })
-    Chord 0x11, 0x5A; Check 'and undo takes it away' (Until { -not (Test-Path "$files\renamed copy.txt") })
+    Chord 0x11, 0x5A; Check 'and undo takes it away' (Until { -not (Test-Path "$files\renamed copy.txt") }) ((Names) -join ', ')
     Chord 0x11, 0x10, 0x4E; Check 'a new folder, whose name can be written at once' ((Until { Test-Path "$files\untitled folder" }) -and (Until { (List)[0] -match 'edit=true' })); Type-Text 'Mine'; Key 0x0D; Check 'and it gets it' (Until { Test-Path "$files\Mine" })
     # the bin
     Start-Sleep -Milliseconds 400; Click (File 'a1.txt'); Key 0x2E; Check 'Delete puts a file into the Recycle Bin' (Until { -not (Test-Path "$files\a1.txt") })
-    Chord 0x11, 0x5A; Check 'and undo brings it back' (Until { (Test-Path "$files\a1.txt") -and (Get-Content "$files\a1.txt") -eq 'new' })
+    Chord 0x11, 0x5A; Check 'and undo brings it back' (Until { (Test-Path "$files\a1.txt") -and (Get-Content "$files\a1.txt") -eq 'new' }) ((Names) -join ', ')
     # search
     Click (Spot '^Find'); Type-Text 'find'; Check 'the search finds what lies deeper' (Until { ((Names) -join ',') -eq 'find me.txt' }) ((Names) -join ', '); Picture 'search'; Key 0x1B; [void](Until { @(Names).Count -gt 4 })
     # Quick Look
     Click (File 'picture.png'); Key 0x20; Check 'the space bar shows the picture' (Until { [GD.W]::IsWindowVisible((Win 'Lumra look')) }); Start-Sleep -Milliseconds 300; if ($Shots) { Picture 'look' }
     Key 0x20; Check 'and closes it' (Until { -not [GD.W]::IsWindowVisible((Win 'Lumra look')) })
+    Right (File 'a2.txt'); Choose 4; Choose 1; Check 'a tag can be given' (Until { (Tagged) -match '(?m)^red\t.*a2\.txt' }) (Tagged)
+    Check 'and the sidebar has it' (Until { [bool]((List) -match '^Side\(\d+\) Red') }); Right (File 'a2.txt'); [void](Until { [bool](Menu) }); Picture 'menu'; Choose 3; $title = 'a2.txt Info'
+    Check 'Get Info opens a window of its own' ((Until { [GD.W]::IsWindowVisible((Win $title)) }) -and (Until { (List)[0] -match '^info size=.* bytes tags=Red' })) (List)[0]; Start-Sleep -Milliseconds 300; Picture 'info'
+    Click (Spot '^Tag Blue'); Check 'where a click gives another tag' (Until { (Tagged) -match '(?m)^red,blue\t.*a2\.txt' }) (Tagged)
+    Key 0x1B; $title = 'files'; Check 'and Escape closes it' (Until { (Win 'a2.txt Info') -eq [IntPtr]::Zero })
+    Rename-Item "$files\a2.txt" 'elsewhere.txt'; Click (Spot '^Side\(\d+\) Blue'); $title = 'Blue'; Check 'a tag lists its files, also one that got another name' (Until { ((Names) -join ',') -eq 'elsewhere.txt' }) "$((Names) -join ', ') $(Tagged)"; Picture 'tag'
+    Right (Spot '^Side\(\d+\) Blue'); Choose 1; Type-Text 'Clients'; Picture 'tag-name'; Key 0x0D; Check 'a tag can have a name of its own' ((Until { [bool]((List) -match '^Side\(\d+\) Clients') }) -and (Get-Content "$dir\config.toml" -Raw) -match '(?m)^tag_names = "blue=Clients"') (@(@(List) -match '^Side\(\d+\) (Red|Blue|Clients)') -join ', ')
+    Click (Spot '^Back'); $title = 'files'; [void](Until { @(Names).Count -gt 4 })
     # another size
     $r = New-Object FT.W+R; [void][FT.W]::GetWindowRect((Win), [ref]$r); [void][FT.W]::SetWindowPos((Win), [IntPtr]::Zero, $r.L, $r.T, $r.R2 - $r.L + 150, $r.B - $r.T + 40, 0x14); Start-Sleep -Milliseconds 300
     $f = (@(@(List) -match '^Find \|')[0] -split '\| ')[1].Split(' '); $q = New-Object FT.W+R; [void][FT.W]::GetWindowRect((Win), [ref]$q); Check 'a larger window is filled' ($q.R2 -eq $r.R2 + 150 -and [math]::Abs([int]$f[2] - ($q.R2 - 17)) -lt 6) "$($f[2]) of $($q.R2)"

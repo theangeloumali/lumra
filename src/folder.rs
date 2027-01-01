@@ -11,6 +11,7 @@ use crate::{
     panes::{self, Pane, Tab},
     pics::{self, Drawing, Pics},
     signs::{Sign, sign},
+    tags::{self, Tag, Tags},
 };
 use std::{
     collections::HashSet,
@@ -91,6 +92,7 @@ pub const SIDEBAR_LINES: [(&str, &str); 11] = [
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Prefs {
+    pub offered: Vec<Tag>,
     pub icon: f32,
     pub path_bar: bool,
     pub preview: bool,
@@ -102,6 +104,7 @@ pub struct Prefs {
 impl Prefs {
     pub fn of(c: &Cfg) -> Self {
         Self {
+            offered: tags::offered(c),
             icon: c.n("files.icon_size", 64.0, 32.0, 160.0),
             path_bar: c.b("files.path_bar", true),
             preview: c.b("files.preview", false),
@@ -138,13 +141,17 @@ pub fn usual() -> Vec<(&'static str, Sign, PathBuf)> {
 }
 
 impl Line {
+    pub fn tag(&self) -> Option<Tag> {
+        if let Some(Place::Tag(t)) = self.to { Some(t) } else { None }
+    }
+
     pub fn key(&self) -> String {
         if self.sign == Some(Sign::Drive) { "drives".into() } else { self.name.to_lowercase() }
     }
 }
 
 /// The whole sidebar.
-pub fn sidebar(usual: &[(&str, Sign, PathBuf)], added: &[PathBuf], cloud: Option<&Path>, drives: &[Drive], hide: &[String]) -> Vec<Line> {
+pub fn sidebar(usual: &[(&str, Sign, PathBuf)], added: &[PathBuf], cloud: Option<&Path>, drives: &[Drive], tags: &[Tag], hide: &[String]) -> Vec<Line> {
     let title = |name: &str| Line { name: name.into(), sign: None, to: None, free: None, own: false };
     let line = |name: &str, sign: Sign, to: Place| Line { name: name.into(), sign: Some(sign), to: Some(to), free: None, own: false };
     let mut v = vec![title("Favourites")];
@@ -155,10 +162,12 @@ pub fn sidebar(usual: &[(&str, Sign, PathBuf)], added: &[PathBuf], cloud: Option
     v.extend(cloud.map(|p| line("OneDrive", Sign::Cloud, Place::Dir(p.into()))));
     v.extend(drives.iter().map(|d| Line { free: d.free, ..line(&d.name, Sign::Drive, Place::Dir(d.root.clone())) }));
     v.push(Line { to: None, ..line("Trash", Sign::Bin, Place::Apps) });
-    v.retain(|l| l.sign.is_none() || l.own || !hide.contains(&l.key()));
-    if v.last().is_some_and(|l| l.sign.is_none()) {
-        v.pop();
-    }
+    v.push(title("Tags"));
+    v.extend(tags.iter().map(|t| line(&t.name(), Sign::Apps, Place::Tag(*t))));
+    v.retain(|l| l.sign.is_none() || l.own || l.tag().is_some() || !hide.contains(&l.key()));
+    let empty: Vec<bool> = (0..v.len()).map(|i| v[i].sign.is_none() && v.get(i + 1).is_none_or(|next| next.sign.is_none())).collect();
+    let mut empty = empty.into_iter();
+    v.retain(|_| !empty.next().unwrap_or(false));
     v
 }
 
@@ -167,6 +176,7 @@ pub fn sidebar(usual: &[(&str, Sign, PathBuf)], added: &[PathBuf], cloud: Option
 pub struct Edit {
     pub rel: OsString,
     pub field: Field,
+    pub tag: Option<Tag>,
 }
 
 /// A box drawn with the mouse, in the measures of the folder.
@@ -208,6 +218,7 @@ pub struct View {
     pub revealed_for: (usize, bool, i32),
     pub scroll: f32,
     pub side: Vec<Line>,
+    pub tags: Tags,
     pub side_scroll: f32,
     pub usual: Vec<(&'static str, Sign, PathBuf)>,
     pub crumbs: Vec<Crumb>,
@@ -501,7 +512,7 @@ impl View {
         match z {
             Zone::Side(i) => Some((self.side[i].to.as_ref().map_or(Some(Goal::Bin), to)?, z)),
             Zone::Crumb(i) => Some((self.crumbs.get(i).filter(|c| c.dir).and_then(|c| to(&c.to))?, z)),
-            Zone::Item(i) if self.items[i].dir && self.on_item(i, x, y) => Some((Goal::Dir(self.dir()?.join(&self.items[i].rel)), z)),
+            Zone::Item(i) if self.items[i].dir && self.on_item(i, x, y) => Some((Goal::Dir(self.base()?.join(&self.items[i].rel)), z)),
             Zone::Item(_) | Zone::Blank => here(),
             Zone::Tab(i) => Some((to(self.tab_place(i)?)?, z)),
             Zone::Pane(k, i) => {
@@ -567,6 +578,14 @@ impl View {
         // Down from the line before the last leads to the last one, also when there is nothing right below.
         let last = if dy > 0 && at / cols < (n - 1) / cols { n - 1 } else { at };
         Some(if to < 0 { if dy < 0 && dy != -1 { 0 } else { at } } else if to >= n { last } else { to } as usize)
+    }
+
+    pub fn base(&self) -> Option<&Path> {
+        self.place.as_ref().and_then(Place::base)
+    }
+
+    pub fn tags_of(&self, dir: Option<&Path>, it: &Item) -> &[Tag] {
+        dir.filter(|_| !self.tags.is_empty()).map_or(&[], |d| self.tags.of(&d.join(&it.rel)))
     }
 
     pub fn title(&self) -> String {
@@ -742,6 +761,11 @@ pub fn search_text(v: &View) -> D2D_RECT_F {
 /// Where the name that is being changed is written.
 pub fn edit_text(g: &Gfx, v: &View) -> Option<D2D_RECT_F> {
     let e = v.edit.as_ref()?;
+    if e.tag.is_some() {
+        let i = v.side.iter().position(|l| l.tag() == e.tag)?;
+        let r = v.place_of(Zone::Side(i))?;
+        return Some(rect(r.left + 34.0, r.top + 4.0, r.right - 8.0, r.bottom - 4.0));
+    }
     let i = v.items.iter().position(|i| i.rel == e.rel)?;
     let n = if v.mode == Mode::Gallery { v.caption() } else { v.out(v.parts(i)[1]) };
     let w = text_width(g, &g.font(12.0, 400).ok()?, &e.field.text()).ok()? + 4.0;
@@ -865,14 +889,38 @@ fn side(l: &Look, v: &View) -> Result<()> {
                 }
             }
             let (a, b) = if v.drop == Some(z) { (&on_accent, &on_accent) } else { (if l.active { &accent } else { &soft }, &ink) };
-            sign(rt, sg, l.big(rect(r.left + 6.0, r.top, r.left + 26.0, r.bottom)), 14.5 * s, a)?;
+            match e.tag() {
+                Some(t) => dot(l, r.left + 16.0, (r.top + r.bottom) / 2.0, 5.5, t)?,
+                None => sign(rt, sg, l.big(rect(r.left + 6.0, r.top, r.left + 26.0, r.bottom)), 14.5 * s, a)?,
+            }
             let room = e.free.map(room_text).unwrap_or_default();
             let used = if room.is_empty() { 0.0 } else { text_width(l.g, &free, &room)? / s + 6.0 };
             text(rt, &name, &e.name, l.big(rect(r.left + 33.0, r.top, r.right - 8.0 - used, r.bottom)), b, Align::Left);
             text(rt, &free, &room, l.big(rect(r.left + 33.0, r.top + 1.0, r.right - 8.0, r.bottom + 1.0)), if v.drop == Some(z) { &on_accent } else { &soft }, Align::Right);
         }
-        Ok(())
+        if v.edit.as_ref().is_some_and(|e| e.tag.is_some()) { edit_box(l, v) } else { Ok(()) }
     })
+}
+
+pub fn dot(l: &Look, x: f32, y: f32, radius: f32, t: Tag) -> Result<()> {
+    let (s, c) = (l.s, t.colour());
+    let round = D2D1_ELLIPSE { point: Vector2 { X: x * s, Y: y * s }, radiusX: radius * s, radiusY: radius * s };
+    unsafe {
+        l.rt.FillEllipse(&round, &brush(l.rt, c)?);
+        l.rt.DrawEllipse(&round, &brush(l.rt, rgba(0.0, 0.0, 0.0, 0.16))?, 0.8 * s, None);
+    }
+    Ok(())
+}
+
+pub fn dots_width(n: usize) -> f32 {
+    if n == 0 { 0.0 } else { 15.0 + 5.0 * (n - 1) as f32 }
+}
+
+pub fn dots(l: &Look, tags: &[Tag], right: f32, y: f32) -> Result<()> {
+    for (i, t) in tags.iter().enumerate() {
+        dot(l, right - dots_width(tags.len()) + 7.5 + 5.0 * i as f32, y, 4.5, *t)?;
+    }
+    Ok(())
 }
 
 fn heads(l: &Look, v: &View) -> Result<()> {
@@ -926,6 +974,7 @@ fn foot(l: &Look, v: &View, pics: &Pics) -> Result<()> {
         let p = l.big(rect(r.left + 4.0, y - 7.0, r.left + 18.0, y + 7.0));
         match &c.to {
             Place::Apps => sign(rt, Sign::Apps, p, 11.0 * s, &soft)?,
+            Place::Tag(t) => dot(l, r.left + 11.0, y, 4.5, *t)?,
             Place::Dir(d) if d.parent().is_none() => sign(rt, Sign::Drive, p, 12.0 * s, &soft)?,
             _ => drop(pics.own(g, if c.dir { Drawing::Folder } else { Drawing::Page }, (14.0 * s).ceil() as i32).map(|o| o.draw(rt, p, 0.0, 1.0)).transpose()?),
         }
@@ -1028,7 +1077,7 @@ fn icons_of(l: &Look, v: &View, pics: &Pics) -> Result<()> {
         }
         // On whole pixels, or it would be blurred.
         let (x, y) = (((p.left + p.right) / 2.0 * s - n as f32 / 2.0).round(), ((p.top + 6.0) * s).round());
-        picture(l, v, pics, v.dir(), it, rect(x, y, x + n as f32, y + n as f32), n)?;
+        picture(l, v, pics, v.base(), it, rect(x, y, x + n as f32, y + n as f32), n)?;
         if edit {
             continue;
         }
@@ -1040,6 +1089,13 @@ fn icons_of(l: &Look, v: &View, pics: &Pics) -> Result<()> {
                 rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: b, radiusX: 5.0 * s, radiusY: 5.0 * s }, if lit { &select } else { &off });
             }
             rt.DrawTextLayout(Vector2 { X: t.left * s, Y: t.top * s }, &lay, if lit { &select_ink } else { &ink }, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+        }
+        let tags = v.tags_of(v.base(), it);
+        let beside = used.left / s - 4.0;
+        if beside - dots_width(tags.len()) >= t.left - 3.0 {
+            dots(l, tags, beside, t.top + LABEL / 2.0)?;
+        } else {
+            dots(l, tags, p.right, p.bottom - 7.0)?;
         }
     }
     edit_box(l, v)
@@ -1078,12 +1134,16 @@ fn list_of(l: &Look, v: &View, pics: &Pics) -> Result<()> {
         let lit = on(i) && l.active;
         let (main, other) = if lit { (&select_ink, &select_soft) } else { (&ink, &soft) };
         let (x, y) = (((columns[0].1 + 2.0) * s).round(), ((r.top + r.bottom) / 2.0 * s - n as f32 / 2.0).round());
-        picture(l, v, pics, v.dir(), it, rect(x, y, x + n as f32, y + n as f32), n)?;
+        picture(l, v, pics, v.base(), it, rect(x, y, x + n as f32, y + n as f32), n)?;
         for (by, from, to) in &columns {
             let part = |d: f32, e: f32| l.big(rect(from + d, r.top, to - e, r.bottom));
             match by {
                 By::Name if v.edit.as_ref().is_some_and(|e| e.rel == it.rel) => {}
-                By::Name => text(rt, &f, &it.name(), part(27.0, 8.0), main, Align::Left),
+                By::Name => {
+                    let tags = v.tags_of(v.base(), it);
+                    text(rt, &f, &it.name(), part(27.0, 8.0 + dots_width(tags.len())), main, Align::Left);
+                    dots(l, tags, to - 8.0, (r.top + r.bottom) / 2.0)?;
+                }
                 By::Date => text(rt, &small, &date_text(it.date, l.now), part(8.0, 4.0), other, Align::Left),
                 By::Size => text(rt, &small, &if it.dir || it.title.is_some() { "--".into() } else { size_text(it.size) }, part(4.0, 10.0), other, Align::Right),
                 By::Kind => text(rt, &small, &it.kind, part(8.0, 6.0), other, Align::Left),
@@ -1127,7 +1187,7 @@ pub mod tests {
         usual.extend([u("Desktop", Sign::Dock), u("Documents", Sign::Page), u("Downloads", Sign::Down), u("Pictures", Sign::Picture), u("Music", Sign::Note), u("Videos", Sign::Film)]);
         let drives = [Drive { root: "C:\\".into(), name: "System (C:)".into(), free: Some(182 << 30) }, Drive { root: "D:\\".into(), name: "A long name for a disk (D:)".into(), free: Some(1400 << 30) }];
         let mut v = View { size: (W, H), done: true, usual, free: Some(182 << 30), can: (true, false), ..Default::default() };
-        v.side = sidebar(&v.usual, &["D:\\Projects".into()], Some(Path::new("C:\\Users\\Me\\OneDrive")), &drives, &[]);
+        v.side = sidebar(&v.usual, &["D:\\Projects".into()], Some(Path::new("C:\\Users\\Me\\OneDrive")), &drives, &[], &[]);
         v.place = Some(Place::Dir(home));
         v.items = items;
         v
@@ -1337,11 +1397,11 @@ pub mod tests {
         states[2].finding = true;
         states[2].chosen.click(&some().items, 5, false, false);
         // a new name, in both views
-        states[3].edit = Some(Edit { rel: "notes.txt".into(), field: Field::name("notes.txt", false) });
+        states[3].edit = Some(Edit { rel: "notes.txt".into(), field: Field::name("notes.txt", false), tag: None });
         states[3].chosen.click(&some().items, 8, false, false);
         states[3].note = Some("A name cannot end with a dot.".into());
         states[4].mode = Mode::List;
-        states[4].edit = Some(Edit { rel: "Garden.jpg".into(), field: Field::name("Garden.jpg", false) });
+        states[4].edit = Some(Edit { rel: "Garden.jpg".into(), field: Field::name("Garden.jpg", false), tag: None });
         states[4].drop = Some(Zone::Side(3));
         // dragged over a folder, with a box and a long list
         states[5].items = many(3000).items;
@@ -1385,6 +1445,12 @@ pub mod tests {
             pics.put(&pics::large_wishes(v.dir(), it, n)[0], hills(wide as u32, high as u32));
         }
         let (w, h) = ((W * s) as i32 + 16, (H * s) as i32 + 16);
+        let in_home = |n: &str| format!("C:\\Users\\Me\\{n}");
+        let tagged = crate::tags::tests::tagged(&[(&in_home("Garden.jpg"), &[0]), (&in_home("Downloads"), &[3, 4]), (&in_home("Budget.xlsx"), &[1, 2, 5]), (&in_home("Letter to the landlord about the broken heating.docx"), &[6])]);
+        for v in &mut states[..2] {
+            v.side = sidebar(&v.usual, &[], None, &[], &tagged.used(), &[]);
+            v.tags = tagged.clone();
+        }
         let all = states.len() as i32;
         let pic = g
             .sprite(w * 2, h * all, |rt| unsafe {
