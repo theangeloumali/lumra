@@ -32,10 +32,10 @@ use windows::{
 };
 use windows_numerics::Vector2;
 
-const WALLPAPER: usize = 1;
+pub const WALLPAPER: usize = 1;
 pub const DOCK: usize = 2;
-pub const BAR: usize = 3;
-pub const ISLAND: usize = 4;
+pub const BAR: usize = 4;
+pub const ISLAND: usize = 5;
 
 struct Slide {
     from: f32,
@@ -103,7 +103,7 @@ fn wait(v: f32) -> String {
 
 const LOOKS: [(&str, &str); 3] = [("auto", "Like Windows"), ("light", "Light"), ("dark", "Dark")];
 
-static PAGES: [Page; 9] = [
+static PAGES: [Page; 10] = [
     Page {
         name: "Appearance",
         sign: Sign::Halves,
@@ -116,7 +116,7 @@ static PAGES: [Page; 9] = [
             ],
         ],
     },
-    Page { name: "Wallpaper", sign: Sign::Picture, colour: [0.20, 0.60, 0.95], groups: &[&[row("", "", Wall)], &[row("", "", Grid)]] },
+    Page { name: "Wallpaper", sign: Sign::Picture, colour: [0.20, 0.60, 0.95], groups: &[&[row("", "", Wall)], &[Row { key: "desktop.menu", label: "Right-click on the desktop opens Lumra's menu", note: "With Shift, Windows' own", kind: Switch(true), needs: "" }], &[row("", "", Grid)]] },
     Page {
         name: "Dock",
         sign: Sign::Dock,
@@ -134,9 +134,23 @@ static PAGES: [Page; 9] = [
                 Row { key: "dock.autohide_delay", label: "Wait before showing", note: "", kind: slide(0.0, 1000.0, 50.0, 100.0, ("At once", "1 second"), wait), needs: "dock.autohide" },
             ],
             &[
-                row("dock.background", "Grey dot for apps that run without a window", Switch(true)),
                 row("dock.icon_plates", "Same tile behind every icon", Switch(true)),
                 row("dock.hide_windows_taskbar", "Hide the Windows taskbar", Switch(true)),
+            ],
+        ],
+    },
+    Page {
+        name: "Dock Apps",
+        sign: Sign::Dock,
+        colour: [0.20, 0.60, 0.95],
+        groups: &[
+            &[
+                Row { key: "dock.apps", label: "Apps in the Dock", note: "Pin an app in Windows and it is here too", kind: Pick("taskbar", &[("taskbar", "Same as the taskbar"), ("own", "My own")]), needs: "" },
+            ],
+            &[
+                Row { key: "dock.attention", label: "Apps that want attention hop", note: "And keep an orange dot until you look at them", kind: Switch(true), needs: "" },
+                Row { key: "dock.questions", label: "Show waiting admin prompts", note: "A shield, until you answer", kind: Switch(true), needs: "" },
+                row("dock.background", "Grey dot for apps that run without a window", Switch(true)),
             ],
         ],
     },
@@ -363,6 +377,10 @@ pub fn open(page: usize) {
     SETTINGS.open(page);
 }
 
+pub fn open_file() {
+    apps::run("notepad.exe", &format!("\"{}\"", cfg::file().display()));
+}
+
 /// Tells the desktop about a value that is being tried out ("dock.size=44"), or with "" that the file has changed.
 fn tell(what: &str) {
     unsafe {
@@ -554,7 +572,7 @@ impl Settings {
             Zone::Close => unsafe { PostQuitMessage(0) },
             Zone::Mini => own::minimise(&**self),
             Zone::Page(i) => self.turn(i),
-            Zone::File => apps::run("notepad.exe", &format!("\"{}\"", cfg::file().display())),
+            Zone::File => open_file(),
             Zone::Look(i) => self.save("look.theme", LOOKS[i].0),
             Zone::Add => {
                 if let Some(p) = walls::ask(self.frame.hwnd) {
@@ -1029,7 +1047,7 @@ mod tests {
 
     #[test]
     fn pages_are_where_others_look_for_them() {
-        assert_eq!([PAGES[WALLPAPER].name, PAGES[DOCK].name, PAGES[ISLAND].name], ["Wallpaper", "Dock", "Island"]);
+        assert_eq!([WALLPAPER, DOCK, BAR, ISLAND].map(|p| PAGES[p].name), ["Wallpaper", "Dock", "Menu Bar", "Island"]);
         let r = rect(SIDE + M, 0.0, W - M, 400.0);
         assert!(shot(&r, COLS - 1).right <= r.right - 13.0 && shot(&r, COLS).left == r.left + 14.0);
     }

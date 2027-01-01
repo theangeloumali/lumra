@@ -167,6 +167,8 @@ impl Glass {
             )?;
             let interop: ICompositorDesktopInterop = c.comp.cast()?;
             let target = interop.CreateDesktopWindowTarget(hwnd, true)?;
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | WS_EX_LAYERED.0 as isize);
+            SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA)?;
             let base = c.comp.CreateContainerVisual()?;
             target.SetRoot(&base)?;
             let tint_brush = c.comp.CreateColorBrush()?;
@@ -174,15 +176,6 @@ impl Glass {
             let g = Self { hwnd, comp: c.comp.clone(), target, base, margin, tint_brush, panes: Default::default(), at: Default::default() };
             g.need(1)?;
             Ok(g)
-        }
-    }
-
-    /// Lets clicks go to whatever lies below, also when that belongs to another program. For glass whose window is much larger
-    /// than what one sees of it: without this it takes every click there. HTTRANSPARENT only reaches windows of our own thread.
-    pub fn let_through(&self) -> Result<()> {
-        unsafe {
-            SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE) | WS_EX_LAYERED.0 as isize);
-            SetLayeredWindowAttributes(self.hwnd, COLORREF(0), 255, LWA_ALPHA)
         }
     }
 
@@ -259,7 +252,7 @@ mod tests {
 
     /// A small piece shows for a moment in the corner of the screen. The mouse is not used.
     #[test]
-    fn clicks_go_through_when_they_should() {
+    fn clicks_go_through_to_what_lies_below() {
         std::thread::spawn(|| {
             let c = Compose::new().unwrap();
             let g = Glass::new(&c).unwrap();
@@ -268,8 +261,6 @@ mod tests {
             let h = g.hwnd.0 as isize;
             // Asked from another thread, as another program would see it.
             let taken = || std::thread::spawn(move || unsafe { WindowFromPoint(POINT { x: 50, y: 50 }) }.0 as isize == h).join().unwrap();
-            assert!(taken());
-            g.let_through().unwrap();
             assert!(!taken());
         })
         .join()

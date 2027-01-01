@@ -7,7 +7,10 @@ Everything Lumra does, and how to change it. The short version is in the [README
 - **Alt+Space** opens search: apps, sums, Windows settings pages, files and the web. Files and folders are found by name on all built-in drives, not only where Windows' own index looks. Every word has to be in the name, or in the name of a folder around it (`school report`), in any order. Lumra keeps its own list of names (one small file per drive in the `files` folder of the settings folder) and brings it up to date from the change journal of the drive when you open the box, so nothing runs in between and no administrator rights are needed. A drive without such a journal, for example one in FAT32 or exFAT, is read again from the start, at most every ten minutes, so a new file there can take that long to appear. Left out are hidden files, folders that belong to programs (Windows, Program Files, AppData, node_modules, folders that start with a dot and so on) and those in `search.skip`. What is written inside files is not searched.
 - **What you copied**: switch on "Remember what I copied" in Desktop Settings > Search. Then the round button beside the empty search box, Ctrl+4, the right arrow or **Alt+Shift+V** shows the texts and files you copied in the last 8 hours, up to 50. Type to find one. Enter or a click pastes it into the window you came from, Ctrl+Enter only copies it, Delete forgets it, and the last line forgets all. Pictures are not kept.
 - **Alt+A**, or the colourful first dock icon, shows all apps.
-- Click a dock icon to open, switch to or minimise an app. Right-click for its windows and to quit it.
+- Click a dock icon to open, switch to or minimise an app. Right-click for its windows, to quit it, and for the settings of the dock.
+- **The dock has the apps of your taskbar**, in the same order. Pin, unpin or move an app in Windows and the dock follows. Apps you keep only in the dock stay, and what you arrange in the dock stays too. Lumra only reads the taskbar and never changes it. To keep the two apart, choose **My own** in Desktop Settings > Dock Apps.
+- **Right-click the empty desktop or the top bar** for the settings, the wallpaper and the widgets. On the desktop there are also New Folder, Get Info and Sort By. Hold Shift for Windows' own menu, or choose **Show More Options**. Icons on the desktop keep their own menu.
+- **An app that wants your attention** hops in the dock, and keeps an orange dot until you look at it. When an admin prompt waits behind other windows, a **shield** hops there. Click it to open the prompt. Lumra only brings it to the front and cannot answer it. An admin prompt that Windows opens at once, with a dark screen, needs no shield.
 - An icon hops until its app is open. A minimised window bends into its icon and comes back out of it, like the genie on a Mac. Click the icon again on the way to turn it round. `minimize = "scale"` or Settings > Dock gives the simpler way back.
 - A **grey dot** under an icon: the app has no window any more, but still runs, as chat programs do. Right-click it and choose **Stop Running in Background** to end it. It is asked in the way Windows asks when you sign out, and ended after two seconds if it is still there.
 - **Folders in the dock** stand beside the bin. At first there is Downloads. Click one to see what is in it: files open, folders open on the same sheet, and a second click or Escape closes it. The arrows, Enter and Backspace work too. Right-click it to sort it or to take it out of the dock. Drag a folder into the dock to add it, or right-click the space between the icons and choose **Add Folder...**. There is room for 8. They are listed in `folders.txt` in the settings folder.
@@ -69,6 +72,10 @@ Everything is kept in one text file, `%USERPROFILE%\.config\lumra\config.toml`. 
 | `dock.size`, `dock.magnify`, `dock.gap` | icon size, growth under the mouse, space to the edge of the screen |
 | `dock.autohide`, `dock.autohide_delay` | slide away when not used, and how long the mouse rests at the dock's edge to bring it back |
 | `dock.icon_plates`, `dock.hide_windows_taskbar` | behaviour |
+| `dock.apps` | the apps in the dock: `taskbar` (those pinned in Windows, and yours after them) or `own` |
+| `dock.attention` | apps that ask for attention hop, and keep an orange dot |
+| `dock.questions` | a shield for an admin prompt that waits behind other windows |
+| `desktop.menu` | a right-click on the empty desktop opens Lumra's menu |
 | `dock.background` | a grey dot under apps that go on running after their last window closed |
 | `switcher.enabled` | `false` gives Windows' own Alt+Tab back |
 | `overview.enabled` | `false` gives Windows' own Windows+Tab back |
@@ -84,7 +91,7 @@ Everything is kept in one text file, `%USERPROFILE%\.config\lumra\config.toml`. 
 | `game.slow` | programs that run slower during a game, with a slash between them (none at first) |
 | `search.skip` | names of folders that the file search leaves out, such as `"Games, Backup"` |
 
-Dock icons are listed in `pins.txt` in the same folder, one per line, in order. Drag the icons to change the order, or right-click one to keep or remove it.
+Dock icons are listed in `pins.txt` in the same folder, one per line, in order. Drag the icons to change the order, or right-click one to keep or remove it. What the taskbar had when the dock last followed it is in `taskbar-pins.txt`.
 
 ## Limits
 

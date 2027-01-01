@@ -33,6 +33,9 @@ banners = false         # true = new notifications slide in at the top right as 
 
 [dock]
 enabled = true
+apps = "taskbar"
+attention = true
+questions = true
 side = "bottom"         # the edge of the screen where the dock stands: bottom, left or right
 size = 40               # icon size
 magnify = 1.5           # icon growth under the mouse, 1 = off
@@ -43,6 +46,9 @@ autohide = false        # true = slide away when not used, back when the mouse r
 autohide_delay = 100    # how long the mouse rests there first, in milliseconds
 background = true       # a grey dot under apps that go on running after their last window closed
 hide_windows_taskbar = true
+
+[desktop]
+menu = true
 
 [widgets]
 cards = ""              # the widgets on the desktop: name, size, column from the right, row. Edit Widgets... in the first menu of the bar changes them

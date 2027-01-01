@@ -8,7 +8,11 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::Direct2D::*,
-        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+        System::Threading::GetCurrentThreadId,
+        UI::{
+            Input::{KeyboardAndMouse::*, *},
+            WindowsAndMessaging::*,
+        },
     },
     core::*,
 };
@@ -135,6 +139,33 @@ fn paint(g: &Gfx, rt: &ID2D1RenderTarget, (w, h): (f32, f32), s: f32, corner: f3
     Ok(())
 }
 
+fn listen(menu: HWND, on: bool) {
+    let mouse = RAWINPUTDEVICE {
+        usUsagePage: 1,
+        usUsage: 2,
+        dwFlags: if on { RIDEV_INPUTSINK } else { RIDEV_REMOVE },
+        hwndTarget: if on { menu } else { HWND::default() },
+    };
+    let _ = unsafe { RegisterRawInputDevices(&[mouse], size_of::<RAWINPUTDEVICE>() as u32) };
+}
+
+fn is_press(buttons: u32) -> bool {
+    buttons & (RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_RIGHT_BUTTON_DOWN | RI_MOUSE_MIDDLE_BUTTON_DOWN) != 0
+}
+
+fn pressed_elsewhere(l: LPARAM) -> bool {
+    unsafe {
+        let mut r = RAWINPUT::default();
+        let mut n = size_of::<RAWINPUT>() as u32;
+        let got = GetRawInputData(HRAWINPUT(l.0 as _), RID_INPUT, Some((&raw mut r).cast()), &mut n, size_of::<RAWINPUTHEADER>() as u32);
+        if got == u32::MAX || r.header.dwType != RIM_TYPEMOUSE.0 || !is_press(r.data.mouse.Anonymous.Anonymous.usButtonFlags as u32) {
+            return false;
+        }
+        let mut at = POINT::default();
+        GetCursorPos(&mut at).is_ok() && GetWindowThreadProcessId(WindowFromPoint(at), None) != GetCurrentThreadId()
+    }
+}
+
 impl Menu {
     pub fn new(c: &crate::glass::Compose) -> Result<Rc<Self>> {
         let m = Rc::new(Self {
@@ -173,6 +204,7 @@ impl Menu {
         self.glass.place(x, y, w, h, a.corner() * 0.6)?;
         self.render()?;
         self.open.set(true);
+        listen(self.hwnd, true);
         self.glass.show(true);
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOW);
@@ -197,6 +229,7 @@ impl Menu {
 
     pub fn close(&self) {
         if self.open.replace(false) {
+            listen(self.hwnd, false);
             self.glass.show(false);
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
@@ -259,6 +292,12 @@ impl Win for Menu {
     fn msg(&self, _: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         match m {
             WM_ACTIVATE if w.0 & 0xffff == 0 => self.close(),
+            WM_INPUT => {
+                if pressed_elsewhere(l) {
+                    self.close();
+                }
+                return None;
+            }
             WM_MOUSEMOVE => {
                 let n = self.at(hi(l));
                 if self.hover.replace(n) != n {

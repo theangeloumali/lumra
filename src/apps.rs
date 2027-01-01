@@ -1,6 +1,6 @@
 //! Installed apps, open windows and icons, all read through documented Windows calls.
 use crate::{own, win::wide};
-use std::{collections::HashMap, ffi::c_void};
+use std::{cell::RefCell, collections::HashMap, ffi::c_void};
 use windows::{
     Win32::{
         Foundation::*,
@@ -22,11 +22,15 @@ pub struct Entry {
     pub target: String, // program path in lower case, empty for Store apps
 }
 
+pub const QUESTION: &str = "lumra:question";
+const EXPLORER: &str = "Microsoft.Windows.Explorer";
+
 #[derive(Default)]
 pub struct Catalog {
     pub list: Vec<Entry>,
     by_id: HashMap<String, usize>,
     by_exe: HashMap<String, usize>,
+    with_arguments: std::collections::HashSet<String>,
 }
 
 unsafe fn take(p: PWSTR) -> String {
@@ -55,6 +59,9 @@ impl Catalog {
                     continue;
                 };
                 let (name, id) = (take(name), take(id));
+                if it.cast::<IShellItem2>().and_then(|i| i.GetString(&PKEY_Link_Arguments)).is_ok_and(|p| !take(p).is_empty()) {
+                    c.with_arguments.insert(id.to_lowercase());
+                }
                 let target = it
                     .cast::<IShellItem2>()
                     .and_then(|i| i.GetString(&PKEY_Link_TargetParsingPath))
@@ -79,8 +86,15 @@ impl Catalog {
     fn index(&mut self) {
         for (i, e) in self.list.iter().enumerate() {
             self.by_id.entry(e.id.to_lowercase()).or_insert(i);
-            if e.target.ends_with(".exe") && own::by_id(&e.id).is_none() {
-                self.by_exe.entry(e.target.clone()).or_insert(i);
+        }
+        if let Some(&i) = self.by_id.get(&EXPLORER.to_lowercase()) {
+            self.by_exe.insert(explorer(), i);
+        }
+        for with_arguments in [false, true] {
+            for (i, e) in self.list.iter().enumerate() {
+                if e.target.ends_with(".exe") && own::by_id(&e.id).is_none() && self.with_arguments.contains(&e.id.to_lowercase()) == with_arguments {
+                    self.by_exe.entry(e.target.clone()).or_insert(i);
+                }
             }
         }
     }
@@ -89,8 +103,20 @@ impl Catalog {
         self.by_id.get(&id.to_lowercase()).map(|&i| &self.list[i])
     }
 
+    pub fn pinned_as(&self, ids: [Option<String>; 2], target: Option<String>, name: Option<String>) -> Option<String> {
+        let by_exe = || target.as_ref().and_then(|t| self.by_exe.get(&t.to_lowercase())).map(|&i| &self.list[i]);
+        let by_name = || name.and_then(|n| self.list.iter().find(|e| e.name.eq_ignore_ascii_case(&n)));
+        let listed = ids.iter().flatten().find_map(|i| self.by_id(i)).or_else(by_name).or_else(by_exe).map(|e| e.id.clone());
+        let store_app = || ids.iter().flatten().find(|i| i.contains('!')).cloned();
+        let program = || target.clone().filter(|t| t.to_lowercase().ends_with(".exe"));
+        listed.or_else(store_app).or_else(program)
+    }
+
     /// Finds the app a window belongs to. Apps that are not in the Start menu are named after their file.
     pub fn of_window(&self, h: HWND) -> Option<Entry> {
+        if is_question(h) {
+            return Some(Entry { name: "Windows needs your permission".into(), id: QUESTION.into(), target: String::new() });
+        }
         let (id, exe) = identity(h);
         if let Some(e) = id.as_deref().and_then(|i| self.by_id(i)) {
             return Some(e.clone());
@@ -102,9 +128,29 @@ impl Catalog {
         if let Some(&i) = self.by_exe.get(&exe.to_lowercase()) {
             return Some(self.list[i].clone());
         }
-        let stem = std::path::Path::new(&exe).file_stem()?.to_string_lossy().to_string();
-        Some(Entry { name: stem, id: exe.clone(), target: exe.to_lowercase() })
+        Some(Entry { name: program_name(&exe), id: exe.clone(), target: exe.to_lowercase() })
     }
+}
+
+thread_local!(static NAMES: RefCell<HashMap<String, String>> = Default::default());
+
+pub fn program_name(path: &str) -> String {
+    let read = || crate::procs::description(path).or_else(|| Some(std::path::Path::new(path).file_stem()?.to_string_lossy().into())).unwrap_or_else(|| path.into());
+    NAMES.with_borrow_mut(|n| n.entry(path.into()).or_insert_with(read).clone())
+}
+
+fn is_question_class(name: &str) -> bool {
+    name == "$$$Secure UAP Dummy Window Class For Interim Dialog"
+}
+
+fn is_question(h: HWND) -> bool {
+    let mut b = [0u16; 64];
+    let n = unsafe { GetClassNameW(h, &mut b) } as usize;
+    is_question_class(&String::from_utf16_lossy(&b[..n]))
+}
+
+fn explorer() -> String {
+    format!("{}\\explorer.exe", std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into())).to_lowercase()
 }
 
 /// The path of this program, in lower case.
@@ -316,6 +362,57 @@ pub fn run(exe: &str, args: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn catalog(all: &[(&str, &str, &str, bool)]) -> Catalog {
+        let mut c = Catalog::default();
+        for (name, id, target, with_arguments) in all {
+            c.add(Entry { name: (*name).into(), id: (*id).into(), target: target.to_lowercase() });
+            if *with_arguments {
+                c.with_arguments.insert(id.to_lowercase());
+            }
+        }
+        c.index();
+        c
+    }
+
+    #[test]
+    fn a_shortcut_that_only_uses_a_program_is_not_that_program() {
+        let c = catalog(&[
+            ("Windows Software Development Kit", "sdk", &explorer(), true),
+            ("File Explorer", EXPLORER, "", false),
+            ("Mail", "mail", "C:\\b\\chrome.exe", true),
+            ("Google Chrome", "chrome", "C:\\b\\chrome.exe", false),
+            ("Chat", "chat", "C:\\c\\update.exe", true),
+        ]);
+        let of = |exe: &str| c.by_exe.get(&exe.to_lowercase()).map(|&i| c.list[i].name.as_str());
+        assert_eq!(of(&explorer()), Some("File Explorer"));
+        assert_eq!(of("C:\\b\\chrome.exe"), Some("Google Chrome"));
+        assert_eq!(of("C:\\c\\update.exe"), Some("Chat"), "there is no better one");
+    }
+
+    #[test]
+    fn a_program_outside_the_app_list_has_its_own_name() {
+        assert_eq!(program_name(&explorer()), "Windows Explorer");
+        assert_eq!(program_name("D:\\gone\\Old Game.exe"), "Old Game");
+    }
+
+    #[test]
+    fn a_question_of_windows_is_known_by_its_kind_of_window() {
+        assert!(is_question_class("$$$Secure UAP Dummy Window Class For Interim Dialog"));
+        assert!(!is_question_class("Chrome_WidgetWin_1") && !is_question_class(""));
+    }
+
+    #[test]
+    fn what_is_pinned_to_the_taskbar_is_found_in_the_app_list() {
+        let c = catalog(&[("Google Chrome", "{6D80}\\chrome.exe", "C:\\b\\chrome.exe", false), ("Terminal", "Terminal_8wek!App", "", false)]);
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(c.pinned_as([None, some("terminal_8wek!App")], None, None), some("Terminal_8wek!App"));
+        assert_eq!(c.pinned_as([some("Chrome"), some("Google Chrome.lnk")], some("C:\\B\\Chrome.exe"), some("Google Chrome")), some("{6D80}\\chrome.exe"));
+        assert_eq!(c.pinned_as([some("Chrome"), None], some("C:\\B\\Chrome.exe"), some("My browser")), some("{6D80}\\chrome.exe"));
+        assert_eq!(c.pinned_as([some("Chrome"), some("Chrome.lnk")], some("D:\\New\\new.exe"), some("New")), some("D:\\New\\new.exe"), "its entry in the Start menu is broken");
+        assert_eq!(c.pinned_as([some("Chat_2p2n!App"), some("Chat_2p2n!App")], None, some("Chat")), some("Chat_2p2n!App"), "it is being updated right now");
+        assert_eq!(c.pinned_as([None, some("Page.lnk")], some("mailto:a@b.c"), some("Page")), None);
+    }
 
     #[test]
     fn a_refused_window_gets_the_buttons_of_its_title_bar() {

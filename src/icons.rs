@@ -1,7 +1,7 @@
 //! App icons on matching rounded tiles, shared by the dock and the search window.
 use crate::{
     app::app,
-    apps::{self, Pixels},
+    apps::{self, Pixels, QUESTION},
     gfx::*,
     own,
     signs::{self, Sign, sign},
@@ -178,7 +178,7 @@ impl Icons {
         }
         let t = tiles.entry(id.into()).or_default();
         t.size = px;
-        if id.is_empty() || id == APPS || own::by_id(id).is_some() || stack::path(id).is_some() || id == BIN && app().cfg().b("dock.icon_plates", true) {
+        if id.is_empty() || id == APPS || id == QUESTION || own::by_id(id).is_some() || stack::path(id).is_some() || id == BIN && app().cfg().b("dock.icon_plates", true) {
             t.pic = self.draw(px, id, None).ok();
         } else {
             let _ = loader().send((self.owner.0 as isize, id.into(), px));
@@ -238,6 +238,10 @@ impl Icons {
                     rt.FillRoundedRectangle(&dot(s * 0.012), &brush(rt, rgba(0.0, 0.0, 0.0, 0.16))?);
                     rt.FillRoundedRectangle(&dot(0.0), &brush(rt, rgba(c.0, c.1, c.2, 1.0))?);
                 }
+                return edge(rt, s, light);
+            }
+            if id == QUESTION {
+                shield(rt, &shape, s)?;
                 return edge(rt, s, light);
             }
             if id == own::SETTINGS.id {
@@ -301,6 +305,36 @@ impl Icons {
         }
         Ok(())
     }
+}
+
+fn shield(rt: &ID2D1RenderTarget, shape: &ID2D1PathGeometry, s: f32) -> Result<()> {
+    use signs::To::{Curve, Line};
+    let outline = |down: f32| {
+        let sides = [
+            Curve([0.60, 0.25, 0.69, 0.28, 0.77, 0.28]),
+            Line(0.77, 0.49),
+            Curve([0.77, 0.66, 0.66, 0.78, 0.50, 0.85]),
+            Curve([0.34, 0.78, 0.23, 0.66, 0.23, 0.49]),
+            Line(0.23, 0.28),
+            Curve([0.31, 0.28, 0.40, 0.25, 0.50, 0.17]),
+        ];
+        signs::path(rt, (0.50, 0.17), &sides, true, |x, y| Vector2 { X: x * s, Y: (y + down) * s })
+    };
+    let quarter = |left: f32, top: f32| rect(left * s, top * s, (left + 0.5) * s, (top + 0.5) * s);
+    unsafe {
+        rt.FillGeometry(shape, &vertical(rt, s, [1.0, 1.0, 1.0], [0.89, 0.90, 0.94])?, None);
+        rt.FillGeometry(&outline(0.02)?, &brush(rt, rgba(0.0, 0.0, 0.0, 0.18))?, None);
+        let body = outline(0.0)?;
+        rt.FillGeometry(&body, &vertical(rt, s, [0.99, 0.80, 0.25], [0.96, 0.66, 0.10])?, None);
+        let other = vertical(rt, s, [0.62, 0.64, 0.68], [0.36, 0.38, 0.42])?;
+        for q in [quarter(0.0, 0.0), quarter(0.5, 0.5)] {
+            rt.PushAxisAlignedClip(&q, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            rt.FillGeometry(&body, &other, None);
+            rt.PopAxisAlignedClip();
+        }
+        rt.DrawGeometry(&body, &brush(rt, rgba(0.0, 0.0, 0.0, 0.25))?, s * 0.012, None);
+    }
+    Ok(())
 }
 
 /// The icon of Preview: a picture of hills, and a magnifying glass on it.

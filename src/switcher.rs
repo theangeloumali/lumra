@@ -19,6 +19,7 @@ use crate::{
     apps::{self, Entry},
     gfx::*,
     glass::Glass,
+    hook::{AGAIN, BREAK, Hook},
     icons::{self, Icons},
     search::shorten,
     win::*,
@@ -26,18 +27,14 @@ use crate::{
 use std::{
     cell::{Cell, OnceCell, RefCell},
     rc::Rc,
-    sync::{
-        atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::Relaxed},
-        mpsc::{Sender, channel},
-    },
-    thread::{self, JoinHandle},
+    sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::Relaxed},
     time::Duration,
 };
 use windows::{
     Win32::{
         Foundation::*,
         Graphics::Direct2D::*,
-        System::{LibraryLoader::GetModuleHandleW, SystemInformation::GetTickCount, Threading::*},
+        System::{LibraryLoader::GetModuleHandleW, SystemInformation::GetTickCount},
         UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
     core::*,
@@ -45,8 +42,6 @@ use windows::{
 
 /// Sent by the hook to the main window: what to do, and whether the key is just being held down.
 pub const KEY: u32 = WM_APP + 17;
-const AGAIN: u32 = WM_APP + 1; // tells the hook thread to set the hook again
-const BREAK: u32 = WM_APP + 2; // for the tests: lose the hook the way Windows does
 
 const SHOW: usize = 1;
 const WATCH: usize = 2;
@@ -257,60 +252,6 @@ fn set() -> Result<HHOOK> {
     unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), Some(GetModuleHandleW(None)?.into()), 0) }
 }
 
-/// The hook and its thread. Both are gone when this is dropped.
-struct Hook {
-    id: u32,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl Hook {
-    fn start() -> Option<Self> {
-        let (tx, rx) = channel();
-        let thread = thread::Builder::new().stack_size(256 * 1024).spawn(move || listen(tx)).ok()?;
-        rx.recv().ok().map(|id| Self { id, thread: Some(thread) }) // nothing comes when Windows refused
-    }
-
-    fn tell(&self, m: u32) {
-        let _ = unsafe { PostThreadMessageW(self.id, m, WPARAM(0), LPARAM(0)) };
-    }
-}
-
-impl Drop for Hook {
-    fn drop(&mut self) {
-        self.tell(WM_QUIT);
-        let _ = self.thread.take().map(|t| t.join());
-    }
-}
-
-fn listen(ready: Sender<u32>) {
-    unsafe {
-        let mut m = MSG::default();
-        let _ = PeekMessageW(&mut m, None, 0, 0, PM_NOREMOVE); // makes the message queue
-        ON.store(false, Relaxed);
-        HEARD.store(GetTickCount(), Relaxed);
-        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL); // every key press waits for this thread
-        let Ok(mut h) = set() else { return };
-        let _ = ready.send(GetCurrentThreadId());
-        while GetMessageW(&mut m, None, 0, 0).as_bool() {
-            match m.message {
-                // The new one first, so no key slips through.
-                AGAIN if m.hwnd.is_invalid() => {
-                    if let Ok(new) = set() {
-                        let _ = UnhookWindowsHookEx(std::mem::replace(&mut h, new));
-                    }
-                }
-                BREAK if m.hwnd.is_invalid() => {
-                    let _ = UnhookWindowsHookEx(h);
-                }
-                _ => {
-                    DispatchMessageW(&m);
-                }
-            }
-        }
-        let _ = UnhookWindowsHookEx(h);
-    }
-}
-
 /// Everything the main thread keeps for switching.
 #[derive(Default)]
 struct Desk {
@@ -337,7 +278,9 @@ pub fn apply() {
         }
         let want = all != 0;
         if want != d.hook.borrow().is_some() {
-            let new = if want { Hook::start() } else { None };
+            ON.store(false, Relaxed);
+            HEARD.store(unsafe { GetTickCount() }, Relaxed);
+            let new = if want { Hook::start(set) } else { None };
             drop(d.hook.replace(new));
         }
     })
@@ -425,7 +368,7 @@ pub fn key(w: WPARAM, l: LPARAM) {
                 if !down(VK_MENU) {
                     break;
                 }
-                thread::sleep(Duration::from_millis(1));
+                std::thread::sleep(Duration::from_millis(1));
             }
             s.go(s.sel.get());
         }

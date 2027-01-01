@@ -15,6 +15,7 @@ mod clips;
 mod control;
 mod dates;
 mod deeds;
+mod desk;
 mod dock;
 mod edge;
 mod explorer;
@@ -30,6 +31,7 @@ mod game;
 mod genie;
 mod gfx;
 mod glass;
+mod hook;
 mod hush;
 mod icons;
 mod island;
@@ -46,6 +48,7 @@ mod pace;
 mod page;
 mod peek;
 mod pics;
+mod pinned;
 mod preview;
 mod procs;
 mod quiz;
@@ -145,6 +148,7 @@ fn bind_hotkeys(main: HWND) {
 /// A game or video took over the whole screen, or gave it back.
 fn fullscreen(on: bool) {
     switcher::covered(on);
+    desk::covered(on);
     if on {
         banner::clear();
         game::covered();
@@ -232,6 +236,7 @@ pub fn apply_settings() {
     clips::apply(app().main);
     bind_hotkeys(app().main);
     switcher::apply();
+    desk::apply();
     banner::apply();
     game::apply();
     relayout();
@@ -261,6 +266,7 @@ impl win::Win for Main {
             WM_TIMER if w.0 == TICK => {
                 a.note_active(unsafe { GetForegroundWindow() });
                 switcher::check();
+                desk::check();
                 full::check();
                 self.resized(h, false);
                 if a.cfg().is_out_of_date() {
@@ -280,6 +286,7 @@ impl win::Win for Main {
                 if let Some(d) = a.dock.get() {
                     d.look_at_bin();
                     d.look_behind();
+                    d.look_at_taskbar();
                 }
                 widgets::tick();
                 clips::tidy();
@@ -343,6 +350,7 @@ impl win::Win for Main {
             }
             CATALOG => {
                 let c = unsafe { Box::from_raw(l.0 as *mut apps::Catalog) };
+                pinned::read_again();
                 *a.catalog.borrow_mut() = Rc::new(*c);
                 refresh();
                 if let Some(d) = a.dock.get() {
@@ -392,6 +400,8 @@ impl win::Win for Main {
             WM_HOTKEY if w.0 == 4 => show_clips(),
             WM_HOTKEY => toggle_search(),
             switcher::KEY => switcher::key(w, l),
+            desk::CLICKED => desk::clicked(l),
+            desk::MADE => desk::made(l),
             WM_POWERBROADCAST => {
                 let now = sys::battery().plugged;
                 if self.plugged.replace(now) && !now {
@@ -480,6 +490,11 @@ impl win::Win for Main {
                 let Some(r) = (!p.is_null()).then(|| d.place_of(unsafe { (*p).window })).flatten() else { return None };
                 let r = a.genie.get().map_or(r, |g| g.asked(unsafe { (*p).window }, r));
                 unsafe { (*p).place = [r.left, r.top, r.right, r.bottom].map(|v| v.clamp(-32000, 32000) as i16) };
+            }
+            _ if m == self.hook && w.0 as u32 == HSHELL_REDRAW | HSHELL_HIGHBIT => {
+                if a.dock.get().is_some_and(|d| d.called(HWND(l.0 as *mut _))) {
+                    unsafe { SetTimer(Some(h), SETTLE, 120, None) };
+                }
             }
             _ if m == self.hook => {
                 // A window opened, closed or came to the front.
@@ -575,6 +590,7 @@ fn run() -> Result<i32> {
         relayout();
         let _ = std::fs::write(cfg::dir().join("started.txt"), "The time of this file is when the desktop was last ready, for tools/startup.ps1.\n");
         switcher::apply();
+        desk::apply();
         let _ = RegisterShellHookWindow(main);
         load_catalog(main);
         lock::tidy();
@@ -590,6 +606,7 @@ fn run() -> Result<i32> {
             DispatchMessageW(&msg);
         }
         switcher::stop();
+        desk::stop();
         game::stop();
         tray::switch(false, main, (0, 0), 0);
         banner::stop();

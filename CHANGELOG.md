@@ -4,6 +4,11 @@ The version is in `Cargo.toml` and `signin/Cargo.toml`, and a release has the ta
 
 ## Unreleased
 
+- A right-click on the empty desktop, the top bar or any Dock icon leads to the settings.
+- The Dock has the apps that are pinned to the Windows taskbar, in the same order, and follows when they change. Desktop Settings > Dock Apps switches this off.
+- Apps that ask for attention hop in the Dock and keep an orange dot. An admin prompt that waits behind other windows shows as a shield.
+- An open folder belongs to File Explorer in the Dock, also when another shortcut starts the same program. It appeared as "Windows Software Development Kit" when that was installed.
+- A click beside an open menu closes it. In the shadow of the menu nothing happened, and sometimes nowhere.
 - Preview shows PDFs at their right size when Windows makes everything larger. They were zoomed in, and the right and the bottom of each page were missing.
 - A settings file that cannot be read for a moment, or that was saved in an older text encoding, no longer costs the other settings, and the desktop keeps the ones it has until then. The same goes for the apps and folders in the Dock, the sidebar of Files and the list of wallpapers.
 - Uninstalling puts the earlier wallpaper back also when its path has letters that the PC's own code page does not know.

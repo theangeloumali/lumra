@@ -305,6 +305,13 @@ impl Bar {
         }
     }
 
+    fn own_menu(&self, x: i32) -> Result<()> {
+        close_all();
+        app().menu().show(At::Below(x, self.bottom() + (4.0 * app().scale) as i32), own_items())?;
+        self.opened.set(None);
+        self.refresh()
+    }
+
     pub fn click(&self, z: Zone) -> Result<()> {
         let a = app();
         let x = self.zones.borrow().iter().find(|i| i.2 == z).map_or(0.0, |i| i.0) as i32;
@@ -450,13 +457,33 @@ fn logo_items() -> Vec<Item> {
         Item::new("Activity Monitor...", || crate::own::ACTIVITY.open(0)),
         Item::new("Task Manager", || apps::run("taskmgr.exe", "")),
         // The Windows taskbar still holds the tray icons of other programs.
-        Item::new(if taskbar::is_hidden_by_us() { "Show Windows Taskbar" } else { "Hide Windows Taskbar" }, taskbar::toggle),
+        taskbar_item(),
         Item::line(),
         Item::new("Lock Screen", crate::lock::lock),
         Item::new("Sleep", || unsafe { let _ = SetSuspendState(false, false, false); }),
         Item::new("Restart...", || { let _ = ask(true); }),
         Item::new("Shut Down...", || { let _ = ask(false); }),
         Item::line(),
+        Item::new("Restart Lumra", crate::restart),
+        Item::new("Quit Lumra", || unsafe { PostQuitMessage(0) }),
+    ]
+}
+
+pub fn taskbar_item() -> Item {
+    Item::new(if taskbar::is_hidden_by_us() { "Show Windows Taskbar" } else { "Hide Windows Taskbar" }, taskbar::toggle)
+}
+
+fn own_items() -> Vec<Item> {
+    vec![
+        Item::new("Menu Bar Settings...", || crate::settings::open(crate::settings::BAR)),
+        Item::new("Desktop Settings...", || crate::settings::open(0)),
+        Item::new("Wallpaper...", || crate::settings::open(crate::settings::WALLPAPER)),
+        Item::new("Edit Widgets...", crate::widgets::edit),
+        Item::line(),
+        Item::new(crate::dock::hiding_label(), crate::dock::toggle_hiding),
+        taskbar_item(),
+        Item::line(),
+        Item::new("Open Settings File", crate::settings::open_file),
         Item::new("Restart Lumra", crate::restart),
         Item::new("Quit Lumra", || unsafe { PostQuitMessage(0) }),
     ]
@@ -576,6 +603,9 @@ impl Win for Bar {
                 } else {
                     close_all();
                 }
+            }
+            WM_RBUTTONUP => {
+                let _ = self.own_menu(lo(l));
             }
             WM_MOUSEWHEEL => {
                 sys::change_volume(if (w.0 >> 16) as i16 > 0 { 4 } else { -4 });

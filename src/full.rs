@@ -59,7 +59,7 @@ fn look(h: HWND) -> Option<Seen> {
     }
 }
 
-fn desktop(h: HWND) -> bool {
+pub fn desktop(h: HWND) -> bool {
     let mut b = [0u16; 16];
     let n = unsafe { GetClassNameW(h, &mut b) } as usize;
     matches!(String::from_utf16_lossy(&b[..n]).as_str(), "Progman" | "WorkerW")
