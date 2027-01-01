@@ -772,7 +772,7 @@ impl Browse {
         let ours = self.dragged.borrow().clone();
         let ours = Some(ours).filter(|o| o.len() == files.len() && o.iter().all(|t| files.contains(&t.path)));
         // Programs for archives delete their files as soon as we say that we are done with them.
-        let wait = files.iter().any(|f| inside(f, &std::env::temp_dir()));
+        let wait = files.iter().any(|f| inside_by_any_name(f, &std::env::temp_dir()));
         let before = self.work.get();
         self.act(move || Plan { what, things: ours.unwrap_or_else(|| deeds::things(files)) }, false);
         let mut m = MSG::default();
