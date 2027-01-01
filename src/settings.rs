@@ -468,7 +468,9 @@ impl Settings {
     /// Takes the settings from the file again and shows them.
     fn read(&self) {
         let a = app();
-        *a.cfg.borrow_mut() = Rc::new(Cfg::load());
+        if let Ok(c) = Cfg::read() {
+            *a.cfg.borrow_mut() = Rc::new(c);
+        }
         a.gfx.use_font(&a.cfg().s("look.font", "Inter"));
         let _ = self.show();
     }

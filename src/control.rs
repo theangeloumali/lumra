@@ -393,7 +393,9 @@ impl Control {
         let a = app();
         if let Some(v) = a.sliding.take() {
             let _ = crate::cfg::set("look", "glass", &format!("{v:.2}"));
-            *a.cfg.borrow_mut() = Rc::new(crate::cfg::Cfg::load());
+            if let Ok(c) = crate::cfg::Cfg::read() {
+                *a.cfg.borrow_mut() = Rc::new(c);
+            }
         }
     }
 

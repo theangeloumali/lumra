@@ -95,14 +95,18 @@ fn with(text: &str, section: &str, key: &str, value: &str) -> String {
 
 impl Cfg {
     pub fn load() -> Self {
+        Self::read().unwrap_or_else(|_| Self::parse(""))
+    }
+
+    pub fn read() -> std::io::Result<Self> {
         let f = file();
         if !f.exists() {
             let _ = fs::create_dir_all(dir());
             let _ = fs::write(&f, DEFAULT);
         }
-        let mut c = Self::parse(&text_if_there(&f).ok().flatten().unwrap_or_default());
+        let mut c = Self::parse(&text_if_there(&f)?.unwrap_or_default());
         c.stamp = stamp();
-        c
+        Ok(c)
     }
 
     pub fn parse(text: &str) -> Self {
@@ -213,6 +217,7 @@ pub mod tests {
             assert!(fs::read_to_string(file()).unwrap().contains("# caf\u{e9}"));
             let held = locked(&file());
             assert!(set("dock", "size", "30").is_err());
+            assert_ne!(Cfg::load().stamp, stamp(), "it has to be read again");
             drop(held);
             assert_eq!(Cfg::load().n("dock.size", 50.0, 24.0, 128.0), 77.0);
             fs::remove_file(file()).unwrap();
