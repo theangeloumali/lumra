@@ -208,7 +208,7 @@ impl Search {
                 hits.push(Hit { title: v.clone(), detail: "Press Enter to copy".into(), icon: String::new(), glyph: "\u{E8EF}", act: Do::Copy(v) });
             }
             // Apps kept in the dock win against equally good matches.
-            let pins = crate::dock::pins();
+            let pins = crate::dock::pins().unwrap_or_default();
             let kept = |id: &str| pins.iter().any(|p| p.eq_ignore_ascii_case(id)) as u32 * 25;
             let mut found: Vec<(u32, Hit)> = cat
                 .list

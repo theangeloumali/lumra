@@ -1,5 +1,11 @@
 //! Settings: a small text file the user can edit. Missing or broken values fall back to defaults.
-use std::{collections::HashMap, fs, path::PathBuf, time::SystemTime};
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
+use windows::Win32::Globalization::{CP_ACP, MB_ERR_INVALID_CHARS, MultiByteToWideChar};
 
 pub const DEFAULT: &str = include_str!("../config.default.toml");
 
@@ -24,9 +30,42 @@ pub fn stamp() -> Option<SystemTime> {
     fs::metadata(file()).and_then(|m| m.modified()).ok()
 }
 
+pub fn text_if_there(file: &Path) -> std::io::Result<Option<String>> {
+    match fs::read(file) {
+        Ok(bytes) => decoded(bytes).map(Some),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn decoded(bytes: Vec<u8>) -> std::io::Result<String> {
+    for (mark, unit) in [(b"\xff\xfe", u16::from_le_bytes as fn([u8; 2]) -> u16), (b"\xfe\xff", u16::from_be_bytes)] {
+        if let Some(utf16) = bytes.strip_prefix(mark) {
+            let (pairs, rest) = utf16.as_chunks();
+            if !rest.is_empty() {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+            return whole(&pairs.iter().map(|pair| unit(*pair)).collect::<Vec<_>>());
+        }
+    }
+    String::from_utf8(bytes).or_else(|e| from_code_page(e.as_bytes(), CP_ACP))
+}
+
+fn from_code_page(bytes: &[u8], page: u32) -> std::io::Result<String> {
+    let mut wide = vec![0; bytes.len()];
+    match unsafe { MultiByteToWideChar(page, MB_ERR_INVALID_CHARS, bytes, Some(&mut wide)) } {
+        0 => Err(std::io::Error::last_os_error()),
+        n => whole(&wide[..n as usize]),
+    }
+}
+
+fn whole(utf16: &[u16]) -> std::io::Result<String> {
+    String::from_utf16(utf16).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
 /// Changes one setting in the user's file. Everything else, comments included, stays as it is.
 pub fn set(section: &str, key: &str, value: &str) -> std::io::Result<()> {
-    let text = fs::read_to_string(file()).unwrap_or_else(|_| DEFAULT.into());
+    let text = text_if_there(&file())?.unwrap_or_else(|| DEFAULT.into());
     fs::write(file(), with(&text, section, key, value))
 }
 
@@ -61,7 +100,7 @@ impl Cfg {
             let _ = fs::create_dir_all(dir());
             let _ = fs::write(&f, DEFAULT);
         }
-        let mut c = Self::parse(&fs::read_to_string(&f).unwrap_or_default());
+        let mut c = Self::parse(&text_if_there(&f).ok().flatten().unwrap_or_default());
         c.stamp = stamp();
         c
     }
@@ -116,7 +155,7 @@ fn strip_comment(l: &str) -> &str {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     #[test]
@@ -145,6 +184,52 @@ mod tests {
         let d = with(DEFAULT, "dock", "autohide", "true");
         assert!(Cfg::parse(&d).b("dock.autohide", false));
         assert_eq!(d.lines().filter(|l| !DEFAULT.lines().any(|o| o == *l)).count(), 1);
+    }
+
+    pub fn with_folder(name: &str, test: impl FnOnce()) {
+        crate::reader::tests::apart(name, || {
+            let d = crate::reader::tests::Folder::new("settings");
+            unsafe { std::env::set_var("LUMRA_CONFIG", &d.0) };
+            test();
+        });
+    }
+
+    pub fn utf16(text: &str) -> Vec<u8> {
+        format!("\u{feff}{text}").encode_utf16().flat_map(u16::to_le_bytes).collect()
+    }
+
+    pub fn locked(file: &Path) -> fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::File::options().read(true).share_mode(0).open(file).unwrap()
+    }
+
+    #[test]
+    fn one_change_never_costs_the_other_settings() {
+        with_folder("cfg::tests::one_change_never_costs_the_other_settings", || {
+            fs::write(file(), utf16("# caf\u{e9}\r\n[dock]\r\nsize = 77\r\n")).unwrap();
+            set("bar", "clock", "\"HH:mm\"").unwrap();
+            let c = Cfg::load();
+            assert_eq!((c.n("dock.size", 50.0, 24.0, 128.0), c.s("bar.clock", "")), (77.0, "HH:mm".into()));
+            assert!(fs::read_to_string(file()).unwrap().contains("# caf\u{e9}"));
+            let held = locked(&file());
+            assert!(set("dock", "size", "30").is_err());
+            drop(held);
+            assert_eq!(Cfg::load().n("dock.size", 50.0, 24.0, 128.0), 77.0);
+            fs::remove_file(file()).unwrap();
+            set("dock", "size", "30").unwrap();
+            assert!(fs::read_to_string(file()).unwrap().lines().count() > 20);
+        });
+    }
+
+    #[test]
+    fn text_is_decoded_whole_or_not_at_all() {
+        assert_eq!(from_code_page(b"C:\\caf\xe9.png", 1252).unwrap(), "C:\\caf\u{e9}.png");
+        assert!(from_code_page(b"C:\\caf\xe9.png", 65001).is_err());
+        assert!(decoded(b"\xff\xfe\x00\xd8".to_vec()).is_err());
+        assert!(decoded(b"\xff\xfea\x00b".to_vec()).is_err());
+        assert_eq!(decoded(b"\xff\xfe\xe9\x00".to_vec()).unwrap(), "\u{e9}");
+        assert_eq!(decoded(b"\xfe\xff\x00\xe9".to_vec()).unwrap(), "\u{e9}");
+        assert_eq!(decoded("caf\u{e9}".into()).unwrap(), "caf\u{e9}");
     }
 
     #[test]

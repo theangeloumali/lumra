@@ -169,7 +169,7 @@ pub fn run() -> Result<()> {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
         let _alive = CreateMutexW(None, true, ALIVE)?;
         let gfx = Gfx::new()?;
-        let cfg = Cfg::parse(&std::fs::read_to_string(cfg::file()).unwrap_or_else(|_| cfg::DEFAULT.into()));
+        let cfg = Cfg::parse(&cfg::text_if_there(&cfg::file()).ok().flatten().unwrap_or_else(|| cfg::DEFAULT.into()));
         gfx.use_font(&cfg.s("look.font", "Inter"));
         let me = Me::read();
         let h = create(w!("lumra lock screen"), true)?;

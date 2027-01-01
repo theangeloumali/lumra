@@ -50,7 +50,7 @@ fn within(dir: &Path, deep: usize, all: &mut Vec<PathBuf>) {
 
 /// Everything to choose from: the added ones, those next to our settings, the last ones used, and those of Windows.
 pub fn list() -> Vec<PathBuf> {
-    let mut all: Vec<PathBuf> = fs::read_to_string(added()).unwrap_or_default().lines().map(Into::into).collect();
+    let mut all: Vec<PathBuf> = cfg::text_if_there(&added()).ok().flatten().unwrap_or_default().lines().map(Into::into).collect();
     within(&cfg::dir(), 0, &mut all);
     all.extend((0..5).filter_map(|i| lock::read(HKEY_CURRENT_USER, HISTORY, &format!("BackgroundHistoryPath{i}"))).map(Into::into));
     let web = PathBuf::from(std::env::var_os("WINDIR").unwrap_or("C:\\Windows".into())).join("Web");
@@ -103,7 +103,7 @@ pub fn ask(owner: HWND) -> Option<PathBuf> {
 
 /// Keeps a picture in the list.
 pub fn remember(p: &Path) {
-    let old = fs::read_to_string(added()).unwrap_or_default();
+    let Ok(old) = cfg::text_if_there(&added()).map(Option::unwrap_or_default) else { return };
     let all = once(std::iter::once(p.to_path_buf()).chain(old.lines().map(Into::into)));
     let _ = fs::write(added(), all.iter().take(24).map(|p| p.display().to_string() + "\n").collect::<String>());
 }
@@ -184,6 +184,20 @@ impl Shots {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn added_pictures_outlive_a_file_that_cannot_be_read() {
+        cfg::tests::with_folder("walls::tests::added_pictures_outlive_a_file_that_cannot_be_read", || {
+            fs::write(added(), cfg::tests::utf16("C:\\caf\u{e9}.png\nC:\\one.png\n")).unwrap();
+            remember(Path::new("C:\\two.png"));
+            let all = || fs::read_to_string(added()).unwrap();
+            assert_eq!(all(), "C:\\two.png\nC:\\caf\u{e9}.png\nC:\\one.png\n");
+            let (before, held) = (all(), cfg::tests::locked(&added()));
+            remember(Path::new("C:\\three.png"));
+            drop(held);
+            assert_eq!(all(), before);
+        });
+    }
 
     #[test]
     fn names_are_easy_to_read() {
