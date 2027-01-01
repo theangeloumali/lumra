@@ -126,7 +126,9 @@ fn wait(v: f32) -> String {
 
 const LOOKS: [(&str, &str); 3] = [("auto", "Like Windows"), ("light", "Light"), ("dark", "Dark")];
 
-static PAGES: [Page; 14] = [
+const IN_A_CORNER: &[(&str, &str)] = &[("", "Nothing"), ("windows", "All windows"), ("desktop", "Desktop"), ("lock", "Lock")];
+
+static PAGES: [Page; 15] = [
     Page {
         name: "Appearance",
         sign: Sign::Halves,
@@ -313,6 +315,26 @@ static PAGES: [Page; 14] = [
                 under("search.enabled", row("search.windows_key", "The Windows key opens", Pick("apps", &[("apps", "All apps"), ("search", "Search"), ("start", "Windows' Start menu")]))),
             ],
             &[Row { key: "switcher.fullscreen", label: "In full-screen apps and games too", note: "Anti-cheat programs may not like the keyboard hook it needs", kind: Switch(false), needs: "" }],
+        ],
+    },
+    Page {
+        name: "Windows & Corners",
+        sign: Sign::Columns,
+        colour: [0.16, 0.56, 0.52],
+        groups: &[
+            &[
+                noted("Two arrows one after the other give a quarter", row("tiles.keys", "Halves: the arrows with", Pick("ctrl+win+alt", &[("ctrl+win+alt", "Ctrl + Windows + Alt"), ("shift+win+alt", "Shift + Windows + Alt"), ("ctrl+alt", "Ctrl + Alt"), ("", "None")]))),
+                row("tiles.centre", "To the middle", Pick("ctrl+win+alt+c", &[("ctrl+win+alt+c", "Ctrl + Windows + Alt + C"), ("shift+win+alt+c", "Shift + Windows + Alt + C"), ("ctrl+alt+c", "Ctrl + Alt + C"), ("", "None")])),
+                row("tiles.fill", "Fill the screen", Pick("ctrl+win+alt+enter", &[("ctrl+win+alt+enter", "Ctrl + Windows + Alt + Enter"), ("shift+win+alt+enter", "Shift + Windows + Alt + Enter"), ("ctrl+alt+enter", "Ctrl + Alt + Enter"), ("", "None")])),
+                row("tiles.back", "Back as it was", Pick("ctrl+win+alt+backspace", &[("ctrl+win+alt+backspace", "Ctrl + Windows + Alt + Backspace"), ("shift+win+alt+backspace", "Shift + Windows + Alt + Backspace"), ("ctrl+alt+backspace", "Ctrl + Alt + Backspace"), ("", "None")])),
+            ],
+            &[noted("Also for windows you drag to an edge", row("tiles.gap", "Space between windows", slide(0.0, 40.0, 1.0, 8.0, ("None", "Large"), plain)))],
+            &[
+                row("corners.top_left", "Mouse in the corner at the top left", Pick("", IN_A_CORNER)),
+                row("corners.top_right", "At the top right", Pick("", IN_A_CORNER)),
+                row("corners.bottom_left", "At the bottom left", Pick("", IN_A_CORNER)),
+                row("corners.bottom_right", "At the bottom right", Pick("", IN_A_CORNER)),
+            ],
         ],
     },
     Page {

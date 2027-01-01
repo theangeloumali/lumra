@@ -220,6 +220,9 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             HEARD.store(GetTickCount(), Relaxed);
             let e = &*(l.0 as *const KBDLLHOOKSTRUCT);
             let (k, mut s) = (VIRTUAL_KEY(e.vkCode as u16), KEYS.get());
+            if s.win && matches!(k, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) && !e.flags.contains(LLKHF_UP) {
+                let _ = PostMessageW(Some(app().main), crate::tiles::ARRANGED, WPARAM(0), LPARAM(0));
+            }
             if is_alt(k) || is_win(k) || k == VK_TAB || s.win || (s.busy() && OURS.contains(&k)) {
                 s.on &= ON.load(Relaxed);
                 let r = s.handle(k, !e.flags.contains(LLKHF_UP), down(k), Mods::now(k), WANT.load(Relaxed));

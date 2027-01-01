@@ -4,6 +4,8 @@ The version is in `Cargo.toml` and `signin/Cargo.toml`, and a release has the ta
 
 ## Unreleased
 
+- Windows side by side: Ctrl+Windows+Alt and the arrows move a window to a half or a quarter of the screen, C to the middle, Enter fills the screen and Backspace goes back. Windows that you drag to an edge get the same space around them.
+- Each corner of the screen can show all windows, show the desktop or lock the PC. Both are in Desktop Settings > Windows & Corners.
 - Screenshots as on a Mac: Alt+Shift+3 for the screen, Alt+Shift+4 for a part and Alt+Shift+5 for a window. A small picture waits in the corner to be opened or dragged into a chat. Shortcuts, folder, format and the rest are in Desktop Settings > Screenshots.
 - Folders can open with Files instead of File Explorer, also with Windows+E: Desktop Settings > Files > Open folders with. What was set before comes back when you switch it off or uninstall.
 - Files has coloured tags with names of your own, listed in the sidebar. They stay with a file that is renamed or moved, and nothing is written into it. Ctrl+I shows a small window with its size, dates and tags.

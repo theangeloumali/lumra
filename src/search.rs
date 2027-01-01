@@ -678,6 +678,12 @@ pub fn hotkey(s: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
             "win" => mods |= MOD_WIN,
             "space" => key = Some(VK_SPACE.0 as u32),
             "printscreen" => key = Some(VK_SNAPSHOT.0 as u32),
+            "enter" => key = Some(VK_RETURN.0 as u32),
+            "backspace" => key = Some(VK_BACK.0 as u32),
+            "left" => key = Some(VK_LEFT.0 as u32),
+            "right" => key = Some(VK_RIGHT.0 as u32),
+            "up" => key = Some(VK_UP.0 as u32),
+            "down" => key = Some(VK_DOWN.0 as u32),
             p if p.len() == 1 && p.as_bytes()[0].is_ascii_alphanumeric() => key = Some(p.to_uppercase().as_bytes()[0] as u32),
             p => key = Some(p.strip_prefix('f')?.parse::<u32>().ok().filter(|n| (1..=12).contains(n))? + 0x6F),
         }
@@ -695,7 +701,8 @@ mod tests {
         assert_eq!(hotkey("Ctrl + Shift + K"), Some((MOD_NOREPEAT | MOD_CONTROL | MOD_SHIFT, 0x4B)));
         assert_eq!(hotkey("win+f5"), Some((MOD_NOREPEAT | MOD_WIN, 0x74)));
         assert_eq!(hotkey("printscreen"), Some((MOD_NOREPEAT, 0x2C)));
-        for bad in ["", "space", "alt", "alt+banana", "f13"] {
+        assert_eq!(hotkey("ctrl+win+alt+left"), Some((MOD_NOREPEAT | MOD_CONTROL | MOD_WIN | MOD_ALT, 0x25)));
+        for bad in ["", "space", "alt", "alt+banana", "f13", "left", "enter"] {
             assert_eq!(hotkey(bad), None, "{bad}");
         }
     }

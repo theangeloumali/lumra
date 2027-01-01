@@ -100,6 +100,19 @@ slow = ""               # programs that run slower meanwhile, such as "msedge.ex
 [overview]
 enabled = true          # Windows+Tab shows all open windows at once. false gives Windows' own view back
 
+[tiles]
+keys = "ctrl+win+alt"
+centre = "ctrl+win+alt+c"
+fill = "ctrl+win+alt+enter"
+back = "ctrl+win+alt+backspace"
+gap = 8
+
+[corners]
+top_left = ""
+top_right = ""
+bottom_left = ""
+bottom_right = ""
+
 [lock]
 wallpaper = true        # the lock screen shows the wallpaper, as on a Mac. false leaves the lock screen alone
 mac_style = true        # Lock Screen in the menu shows a large clock and your name. false gives Windows' own lock screen

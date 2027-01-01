@@ -31,17 +31,18 @@ function Real-Pixels { [void][GD.W]::SetThreadDpiAwarenessContext([IntPtr]::new(
 function Assert-Ours([int[]]$more = @()) {
     Real-Pixels
     $p = New-Object GD.W+P; [void][GD.W]::GetCursorPos([ref]$p)
-    if (-not (Test-Ours ([GD.W]::WindowFromPoint($p)) $more)) { throw 'the pointer is not over a window of this test, so nothing was clicked' }
+    $h = [GD.W]::WindowFromPoint($p); if (Test-Ours $h $more) { return }
+    $o = [uint32]0; [void][GD.W]::GetWindowThreadProcessId($h, [ref]$o); throw "the pointer at $($p.X) $($p.Y) is over a window of $((Get-Process -Id $o -ErrorAction SilentlyContinue).Name), which is not part of this test, so nothing was clicked"
 }
 function Assert-OurKeys([int[]]$more = @()) {
     $f = [GD.W]::GetForegroundWindow(); if (Test-Ours $f $more) { return }
     $o = [uint32]0; [void][GD.W]::GetWindowThreadProcessId($f, [ref]$o); throw "a window of $((Get-Process -Id $o -ErrorAction SilentlyContinue).Name) is in front, which is not part of this test, so no key was pressed"
 }
 # Covers everything with our own wallpaper and waits until it is really on top.
-function To-Front([IntPtr]$h) {
+function To-Front([IntPtr]$h, [int[]]$more = @()) {
     if ([GD.W]::GetForegroundWindow() -eq $h) { return }
     Real-Pixels; $r = New-Object GD.W+R; [void][GD.W]::GetWindowRect($h, [ref]$r); $was = New-Object GD.W+P; [void][GD.W]::GetCursorPos([ref]$was)
-    [void][GD.W]::SetCursorPos($r.L + (Scaled 150), $r.T + (Scaled 18)); Start-Sleep -Milliseconds 100; Assert-Ours
+    [void][GD.W]::SetCursorPos($r.L + (Scaled 150), $r.T + (Scaled 18)); Start-Sleep -Milliseconds 100; Assert-Ours $more
     foreach ($m in 2, 4) { [GD.W]::mouse_event($m, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }
     [void][GD.W]::SetCursorPos($was.X, $was.Y); Start-Sleep -Milliseconds 150
 }

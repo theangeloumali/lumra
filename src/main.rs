@@ -13,6 +13,7 @@ mod center;
 mod cfg;
 mod clips;
 mod control;
+mod corners;
 mod dates;
 mod deeds;
 mod desk;
@@ -72,6 +73,7 @@ mod sys;
 mod tags;
 mod taskbar;
 mod tasks;
+mod tiles;
 mod trace;
 mod tray;
 mod walls;
@@ -140,8 +142,9 @@ fn bind_hotkeys(main: HWND) {
     let mut note = String::new();
     let find = c.b("search.enabled", true);
     let own = [(1, "search.hotkey", "alt+space", find), (2, "search.apps_hotkey", "alt+a", find), (3, "lock.hotkey", "ctrl+alt+q", true), (4, "search.clipboard_hotkey", "alt+shift+v", clips::on())];
-    for (n, key, normal, on) in own.into_iter().chain(snap::SHORTCUTS.map(|(n, key, normal, _)| (n, key, normal, true))) {
-        let want = c.s(key, normal);
+    let shots = snap::SHORTCUTS.map(|(n, key, normal, _)| (n, c.s(key, normal), true));
+    let tiles = tiles::shortcuts(&c).into_iter().map(|(n, want)| (n, want, true));
+    for (n, want, on) in own.map(|(n, key, normal, on)| (n, c.s(key, normal), on)).into_iter().chain(shots).chain(tiles) {
         if !on || want.trim().is_empty() {
             let _ = unsafe { UnregisterHotKey(Some(main), n) };
             continue;
@@ -159,6 +162,7 @@ fn bind_hotkeys(main: HWND) {
 fn fullscreen(on: bool) {
     switcher::covered(on);
     desk::covered(on);
+    corners::apply();
     if on {
         banner::clear();
         game::covered();
@@ -255,6 +259,7 @@ pub fn apply_settings() {
     bind_hotkeys(app().main);
     switcher::apply();
     desk::apply();
+    corners::apply();
     banner::apply();
     opener::apply();
     game::apply();
@@ -280,6 +285,7 @@ impl win::Win for Main {
                 let _ = unsafe { KillTimer(Some(h), CLIP) };
                 self.copied(h);
             }
+            WM_TIMER if w.0 == tiles::LOOK => tiles::look(),
             // The dock is moving: look again as soon as it rests.
             WM_TIMER if a.dock.get().is_some_and(|d| d.moving()) => unsafe {
                 SetTimer(Some(h), SETTLE, 120, None);
@@ -302,6 +308,7 @@ impl win::Win for Main {
                     }
                     return Some(LRESULT(1));
                 }
+                corners::raise();
                 tray::check();
                 refresh();
                 if let Some(d) = a.dock.get() {
@@ -420,6 +427,8 @@ impl win::Win for Main {
             WM_HOTKEY if w.0 == 2 => show_apps(),
             WM_HOTKEY if w.0 == 3 => lock::lock(),
             WM_HOTKEY if w.0 == 4 => show_clips(),
+            WM_HOTKEY if w.0 as i32 >= tiles::FIRST => tiles::pressed(w.0 as i32),
+            tiles::ARRANGED => tiles::later(),
             WM_HOTKEY if w.0 > 4 => snap::pressed(w.0 as i32),
             WM_HOTKEY => toggle_search(),
             switcher::KEY => switcher::key(w, l),
@@ -503,6 +512,7 @@ impl win::Win for Main {
                 63 => { let _ = std::fs::write(cfg::dir().join("folder.txt"), a.dock.get().and_then(|d| d.stack.get()).map_or("open=false\n".into(), |s| s.describe())); }
                 64 => show_clips(),
                 65 => { let _ = std::fs::write(cfg::dir().join("clips.txt"), clips::describe()); }
+                68 => { let _ = std::fs::write(cfg::dir().join("tiles.txt"), tiles::describe()); }
                 66 => { let _ = std::fs::write(cfg::dir().join("game.txt"), game::describe()); }
                 67 => { let _ = std::fs::write(cfg::dir().join("quiz.txt"), quiz::describe()); }
                 60 => widgets::edit(),
@@ -528,6 +538,7 @@ impl win::Win for Main {
                     a.note_active(HWND(l.0 as *mut _));
                 }
                 widgets::front();
+                tiles::later();
                 unsafe { SetTimer(Some(h), SETTLE, 120, None) };
             }
             _ if m == self.explorer => relayout(), // Explorer restarted
@@ -618,6 +629,8 @@ fn run() -> Result<i32> {
         let _ = std::fs::write(cfg::dir().join("started.txt"), "The time of this file is when the desktop was last ready, for tools/startup.ps1.\n");
         switcher::apply();
         desk::apply();
+        corners::apply();
+        tiles::start();
         let _ = RegisterShellHookWindow(main);
         load_catalog(main);
         lock::tidy();
@@ -749,6 +762,7 @@ fn main() -> Result<()> {
                 "clipboard" => 64, // what was copied lately
                 "clipboard-list" => 65,
                 "game-list" => 66,
+                "tiles-list" => 68,
                 "quiz-list" => 67,
                 "timer" => 24, // with a number of seconds, 0 stops it
                 "tray-list" => 40,

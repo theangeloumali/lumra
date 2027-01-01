@@ -92,11 +92,11 @@ try {
     if ($Shots) {
         New-Item -ItemType Directory -Force $Shots | Out-Null
         $r = New-Object ST.W+R; [void][ST.W]::GetWindowRect((Win), [ref]$r); $x = $r.L - 40; $y = $r.T - 40; $w = $r.R2 - $r.L + 80; $h = $r.B - $r.T + 80
-        foreach ($p in 'Appearance', 'Wallpaper', 'Dock', 'Menu Bar', 'Island', 'Search', 'Files', 'Keyboard', 'Lock Screen', 'Game Mode') { Click (Spot "page=$p"); Send 0x200 @(($r.L + 400), ($r.T + 20)); Assert-Covered $x $y $w $h $cover; & "$PSScriptRoot\shot.ps1" -X $x -Y $y -W $w -H $h -Out "$Shots\$Theme-$($p.Replace(' ', '').ToLower()).png" }
+        foreach ($p in 'Appearance', 'Wallpaper', 'Dock', 'Menu Bar', 'Island', 'Search', 'Files', 'Keyboard', 'Windows & Corners', 'Screenshots', 'Lock Screen', 'Game Mode') { Click (Spot "page=$p"); Send 0x200 @(($r.L + 400), ($r.T + 20)); Assert-Covered $x $y $w $h $cover; & "$PSScriptRoot\shot.ps1" -X $x -Y $y -W $w -H $h -Out "$Shots\$Theme-$($p.Replace(' ', '').ToLower()).png" }
     }
     $m = Get-Process -Id $me.ProcessId; "      memory while it is open: private {0:n1} MB, working set {1:n1} MB" -f ($m.PrivateMemorySize64 / 1MB), ($m.WorkingSet64 / 1MB)
     Click (Spot 'Mini'); Start-Sleep -Milliseconds 400; $i = [ST.W]::IsIconic((Win)); Check 'the yellow button puts it away' $i
-    & $exe settings 12; Start-Sleep -Milliseconds 900; Check 'and it comes back, at another page' (-not [ST.W]::IsIconic((Win)) -and (List)[0] -match 'page=Lock Screen active=true') (List)[0]
+    & $exe settings 13; Start-Sleep -Milliseconds 900; Check 'and it comes back, at another page' (-not [ST.W]::IsIconic((Win)) -and (List)[0] -match 'page=Lock Screen active=true') (List)[0]
     Click (Spot 'Close'); Start-Sleep -Milliseconds 500; Check 'the red button closes it and its process' (-not (Get-Process -Id $me.ProcessId -ErrorAction SilentlyContinue))
     & $exe settings; Start-Sleep -Milliseconds 900; $o = [GD.W]::IsWindowVisible((Win)); & $exe quit; Start-Sleep 2; Check 'it closes with the desktop' ($o -and -not (Get-Process lumra -ErrorAction SilentlyContinue))
 } catch { Check "stopped: $_ at line $($_.InvocationInfo.ScriptLineNumber)" $false } finally {
