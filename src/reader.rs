@@ -351,6 +351,14 @@ fn plain(f: &IWICImagingFactory, from: &IWICBitmapSource) -> Result<IWICBitmapSo
     }
 }
 
+fn resized(f: &IWICImagingFactory, from: &IWICBitmapSource, (w, h): (u32, u32)) -> Result<IWICBitmapSource> {
+    unsafe {
+        let k = f.CreateBitmapScaler()?;
+        k.Initialize(from, w, h, WICBitmapInterpolationModeFant)?;
+        k.cast()
+    }
+}
+
 impl File {
     fn read(&self, w: &Wish, s: &Shared) -> Result<IWICBitmap> {
         match self {
@@ -367,11 +375,7 @@ fn picture(p: &Path, w: &Wish, s: &Shared) -> Result<IWICBitmap> {
         let from: IWICBitmapSource = if size(&from)? == w.size {
             plain(&f, &from)?
         } else {
-            let less = |b: &IWICBitmapSource| -> Result<IWICBitmapSource> {
-                let k = f.CreateBitmapScaler()?;
-                k.Initialize(b, w.size.0, w.size.1, WICBitmapInterpolationModeFant)?;
-                k.cast()
-            };
+            let less = |b: &IWICBitmapSource| resized(&f, b, w.size);
             // The codec for JPEG can make a picture smaller itself, which is much faster, if nothing stands between the two.
             if from.GetPixelFormat()? == GUID_WICPixelFormat24bppBGR { plain(&f, &less(&from)?)? } else { less(&plain(&f, &from)?)? }
         };
@@ -416,7 +420,10 @@ fn page(d: &PdfDocument, w: &Wish, s: &Shared) -> Result<IWICBitmap> {
         let from: IStream = CreateStreamOverRandomAccessStream(&to)?;
         from.Seek(0, STREAM_SEEK_SET, None)?;
         let b = f.CreateDecoderFromStream(&from, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?.GetFrame(0)?;
-        f.CreateBitmapFromSource(&plain(&f, &b)?, WICBitmapCacheOnLoad)
+        let drawn = plain(&f, &b)?;
+        let asked = (w.part[2], w.part[3]);
+        let right = if size(&drawn)? == asked { drawn } else { resized(&f, &drawn, asked)? };
+        f.CreateBitmapFromSource(&right, WICBitmapCacheOnLoad)
     }
 }
 
@@ -711,6 +718,20 @@ pub mod tests {
         let (v, (w, h)) = px(&f.read(&Wish { sheet: 0, size: (1200, 1600), part: [98, 148, 20, 20], small: false }));
         assert!(near(v[10 * w + 2], 0xffffffff) && near(v[10 * w + 16], blue), "{h}: the edge of the box is at 108");
         assert!(f.read(&Wish::all(7, (10, 10), false)).px.is_none(), "there is no such page");
+    }
+
+    #[test]
+    fn a_page_has_the_size_that_was_asked_for() {
+        apart("reader::tests::a_page_has_the_size_that_was_asked_for", || {
+            use windows::Win32::UI::HiDpi::*;
+            unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }.unwrap();
+            com();
+            let d = Folder::new("pdf-size");
+            let (f, _) = opened(&d.put("a.pdf", &made(&[(600, 800)]))).unwrap();
+            for (size, part) in [((600, 800), [0, 0, 600, 800]), ((1200, 1600), [180, 140, 40, 40]), ((333, 444), [7, 9, 101, 53])] {
+                assert_eq!(px(&f.read(&Wish { sheet: 0, size, part, small: false })).1, (part[2] as usize, part[3] as usize));
+            }
+        });
     }
 
     #[test]
