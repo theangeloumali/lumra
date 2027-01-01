@@ -1,6 +1,12 @@
 //! Drawing: Direct2D in software mode onto a 32-bit bitmap, shown with a layered window.
 //! No Direct3D device is created, which keeps the memory of this process small.
-use std::{arch::x86_64::*, cell::RefCell, marker::PhantomData, path::PathBuf};
+use std::{
+    arch::x86_64::*,
+    cell::RefCell,
+    marker::PhantomData,
+    path::PathBuf,
+    sync::atomic::{AtomicI32, Ordering},
+};
 use windows::{
     Win32::{
         Foundation::*,
@@ -31,6 +37,7 @@ struct Face {
 const PLAIN: &str = "Segoe UI Variable Text"; // part of Windows 11
 
 /// Where Inter is, for a program that has it somewhere else.
+pub static ORIGIN: [AtomicI32; 2] = [const { AtomicI32::new(0) }; 2];
 pub static FONT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 /// Inter next to the program, or in the source folder for test builds.
@@ -221,6 +228,7 @@ impl Surface {
     }
 
     pub fn present(&self, x: i32, y: i32, alpha: u8) -> Result<()> {
+        let (x, y) = (x + ORIGIN[0].load(Ordering::Relaxed), y + ORIGIN[1].load(Ordering::Relaxed));
         unsafe {
             UpdateLayeredWindow(
                 self.hwnd,

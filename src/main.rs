@@ -60,6 +60,7 @@ mod procs;
 mod quiz;
 mod radio;
 mod reader;
+mod screens;
 mod search;
 mod sets;
 mod settings;
@@ -111,20 +112,37 @@ const AGAIN: i32 = 3;
 const ALREADY: i32 = 4;
 
 pub fn restart() {
-    unsafe { PostQuitMessage(AGAIN) }
+    if !screens::pass(9, 0) {
+        unsafe { PostQuitMessage(AGAIN) }
+    }
+}
+
+pub fn quit() {
+    if !screens::pass(0, 0) {
+        unsafe { PostQuitMessage(0) }
+    }
 }
 
 pub fn toggle_search() {
+    if screens::pass(6, 0) {
+        return;
+    }
     if let Some(s) = app().search.get() {
         let _ = s.toggle(false);
     }
 }
 pub fn show_clips() {
+    if screens::pass(64, 0) {
+        return;
+    }
     if let Some(s) = app().search.get().filter(|_| clips::on()) {
         let _ = s.toggle_clips();
     }
 }
 pub fn show_apps() {
+    if screens::pass(7, 0) {
+        return;
+    }
     if let Some(s) = app().search.get() {
         let _ = s.toggle(true);
     }
@@ -160,12 +178,15 @@ fn bind_hotkeys(main: HWND) {
 
 /// A game or video took over the whole screen, or gave it back.
 fn fullscreen(on: bool) {
-    switcher::covered(on);
-    desk::covered(on);
-    corners::apply();
-    if on {
-        banner::clear();
-        game::covered();
+    let first = screens::first();
+    if first {
+        switcher::covered(on);
+        desk::covered(on);
+        corners::apply();
+        if on {
+            banner::clear();
+            game::covered();
+        }
     }
     let z = if on { HWND_BOTTOM } else { HWND_TOPMOST };
     if let Some(b) = app().bar.get() {
@@ -179,8 +200,10 @@ fn fullscreen(on: bool) {
     if let Some(i) = app().island.get() {
         i.cover(on);
     }
-    widgets::cover(on);
-    game::check();
+    if first {
+        widgets::cover(on);
+        game::check();
+    }
     if !on {
         unsafe { SetTimer(Some(app().main), SETTLE, 120, None) }; // what was left alone during a game
     }
@@ -205,7 +228,10 @@ impl Main {
     /// old one back. The changes come in any order, so only a size that stays counts.
     fn resized(&self, h: HWND, sure: bool) {
         let a = app();
-        let now = unsafe { GetSystemMetrics(SM_CXSCREEN) != a.sw || GetSystemMetrics(SM_CYSCREEN) != a.sh };
+        if !screens::first() {
+            return;
+        }
+        let now = screens::main_size() != (a.sw, a.sh);
         if now && !full::on() {
             if sure {
                 restart();
@@ -239,22 +265,57 @@ fn relayout() {
     if let Some(d) = app().dock.get() {
         let _ = d.layout();
     }
-    widgets::layout();
+    if screens::first() {
+        widgets::layout();
+    }
+}
+
+fn parts(c: &cfg::Cfg) -> [bool; 3] {
+    let (bar, dock) = screens::parts(c);
+    [bar, dock, screens::first() && c.b("search.enabled", true)]
 }
 
 fn parts_fit(c: &cfg::Cfg, made: [bool; 3]) -> bool {
-    ["bar.enabled", "dock.enabled", "search.enabled"].map(|k| c.b(k, true)) == made
+    parts(c) == made
+}
+
+pub fn parts_fit_now() -> bool {
+    let a = app();
+    parts_fit(&a.cfg(), [a.bar.get().is_some(), a.dock.get().is_some(), a.search.get().is_some()])
+}
+
+fn look_at_panels() {
+    let a = app();
+    refresh();
+    if let Some(d) = a.dock.get() {
+        d.look_at_bin();
+        d.look_behind();
+        d.look_at_taskbar();
+        if screens::lists_changed() | screens::by_screen() {
+            let _ = d.reload();
+        }
+    }
+    if let Some(c) = a.control.get() {
+        c.refresh();
+    }
+    if let Some(c) = a.center.get() {
+        c.refresh(false);
+    }
 }
 
 /// Reads the settings file again and rebuilds everything that depends on it.
 pub fn apply_settings() {
     let Ok(cfg) = cfg::Cfg::read() else { return };
     let a = app();
-    if !parts_fit(&cfg, [a.bar.get().is_some(), a.dock.get().is_some(), a.search.get().is_some()]) {
-        return restart();
+    *a.cfg.borrow_mut() = Rc::new(screens::fitted(cfg));
+    if !parts_fit_now() {
+        return if screens::first() { restart() } else { unsafe { PostQuitMessage(0) } };
     }
-    *a.cfg.borrow_mut() = Rc::new(cfg);
     a.gfx.use_font(&app().cfg().s("look.font", "Inter"));
+    if !screens::first() {
+        a.follow_glass();
+        return relayout();
+    }
     clips::apply(app().main);
     bind_hotkeys(app().main);
     switcher::apply();
@@ -266,6 +327,7 @@ pub fn apply_settings() {
     app().follow_glass();
     relayout();
     own::tell_settings();
+    screens::follow(true);
 }
 
 impl win::Win for Main {
@@ -290,6 +352,14 @@ impl win::Win for Main {
             WM_TIMER if a.dock.get().is_some_and(|d| d.moving()) => unsafe {
                 SetTimer(Some(h), SETTLE, 120, None);
             },
+            WM_TIMER if w.0 == TICK && !screens::first() => {
+                a.note_active(unsafe { GetForegroundWindow() });
+                full::check();
+                if a.cfg().is_out_of_date() {
+                    apply_settings();
+                }
+                look_at_panels();
+            }
             WM_TIMER if w.0 == TICK => {
                 a.note_active(unsafe { GetForegroundWindow() });
                 switcher::check();
@@ -309,23 +379,13 @@ impl win::Win for Main {
                     return Some(LRESULT(1));
                 }
                 corners::raise();
+                screens::follow(false);
                 tray::check();
-                refresh();
-                if let Some(d) = a.dock.get() {
-                    d.look_at_bin();
-                    d.look_behind();
-                    d.look_at_taskbar();
-                }
+                look_at_panels();
                 widgets::tick();
                 clips::tidy();
-                if let Some(c) = a.control.get() {
-                    c.refresh();
-                }
                 if let Some(i) = a.island.get() {
                     i.tick();
-                }
-                if let Some(c) = a.center.get() {
-                    c.refresh(false);
                 }
                 banner::tick();
                 if taskbar::is_hidden_by_us() {
@@ -351,7 +411,9 @@ impl win::Win for Main {
                 // Store apps become active before their window is ready, so look again now.
                 a.note_active(unsafe { GetForegroundWindow() });
                 full::check();
-                game::check();
+                if screens::first() {
+                    game::check();
+                }
                 if game::on() {
                     return Some(LRESULT(1)); // all of this is done when the game is over
                 }
@@ -365,7 +427,9 @@ impl win::Win for Main {
                     if let Some(c) = a.center.get() {
                         c.refresh(true);
                     }
-                    banner::relook();
+                    if screens::first() {
+                        banner::relook();
+                    }
                 }
                 refresh();
                 if let Some(d) = a.dock.get() {
@@ -375,7 +439,9 @@ impl win::Win for Main {
                     }
                     tray::check();
                 }
-                widgets::settle();
+                if screens::first() {
+                    widgets::settle();
+                }
             }
             CATALOG => {
                 let c = unsafe { Box::from_raw(l.0 as *mut apps::Catalog) };
@@ -452,7 +518,7 @@ impl win::Win for Main {
                 if let Some(b) = a.bar.get() {
                     b.pick_ink();
                 }
-                if m == WM_SETTINGCHANGE && w.0 == SPI_SETDESKWALLPAPER.0 as usize {
+                if screens::first() && m == WM_SETTINGCHANGE && w.0 == SPI_SETDESKWALLPAPER.0 as usize {
                     lock::follow();
                 }
                 unsafe { SetTimer(Some(h), SETTLE, 300, None) };
@@ -512,6 +578,7 @@ impl win::Win for Main {
                 63 => { let _ = std::fs::write(cfg::dir().join("folder.txt"), a.dock.get().and_then(|d| d.stack.get()).map_or("open=false\n".into(), |s| s.describe())); }
                 64 => show_clips(),
                 65 => { let _ = std::fs::write(cfg::dir().join("clips.txt"), clips::describe()); }
+                69 => { let _ = std::fs::write(cfg::dir().join("screens.txt"), screens::describe()); }
                 68 => { let _ = std::fs::write(cfg::dir().join("tiles.txt"), tiles::describe()); }
                 66 => { let _ = std::fs::write(cfg::dir().join("game.txt"), game::describe()); }
                 67 => { let _ = std::fs::write(cfg::dir().join("quiz.txt"), quiz::describe()); }
@@ -563,11 +630,13 @@ fn load_catalog(main: HWND) {
 }
 
 fn run() -> Result<i32> {
+    let first = screens::first();
     unsafe {
         OleInitialize(None)?;
         trace::init();
         let compose = glass::Compose::new()?;
-        let main = win::create(MAIN, false)?;
+        let main = win::create(PCWSTR(screens::title(screens::number()).as_ptr()), false)?;
+        let at = screens::here();
         let m = Rc::new(Main {
             hook: RegisterWindowMessageW(w!("SHELLHOOK")),
             explorer: RegisterWindowMessageW(w!("TaskbarCreated")),
@@ -578,10 +647,10 @@ fn run() -> Result<i32> {
         let a = app::install(App {
             gfx: gfx::Gfx::new()?,
             compose,
-            cfg: Rc::new(cfg::Cfg::load()).into(),
-            scale: GetDpiForSystem() as f32 / 96.0,
-            sw: GetSystemMetrics(SM_CXSCREEN),
-            sh: GetSystemMetrics(SM_CYSCREEN),
+            cfg: Rc::new(screens::fitted(cfg::Cfg::load())).into(),
+            scale: screens::scale(),
+            sw: at.right - at.left,
+            sh: at.bottom - at.top,
             main,
             active: Default::default(),
             catalog: Default::default(),
@@ -604,14 +673,17 @@ fn run() -> Result<i32> {
         a.follow_glass();
         let _ = a.menu.set(menu::Menu::new(&a.compose)?);
         a.note_active(GetForegroundWindow());
-        if a.cfg().b("bar.enabled", true) {
+        let [bar, dock, search] = parts(&a.cfg());
+        if bar {
             let _ = a.bar.set(bar::Bar::new()?);
         }
-        if a.cfg().b("dock.enabled", true) {
+        if dock {
             let _ = a.dock.set(dock::Dock::new(&a.compose)?);
+        }
+        if dock && first {
             let _ = a.genie.set(genie::Genie::new()?);
         }
-        if a.cfg().b("search.enabled", true) {
+        if search {
             let _ = a.search.set(search::Search::new(&a.compose)?);
             // The journal of a drive only goes back so far. Once per start keeps the lists young, after everything else is ready.
             if a.cfg().b("search.files", true) {
@@ -622,9 +694,20 @@ fn run() -> Result<i32> {
                 });
             }
         }
+        a.look.set((a.light(), sys::transparency()));
+        if !first {
+            screens::end_with_the_main_copy(main);
+            relayout();
+            let _ = RegisterShellHookWindow(main);
+            load_catalog(main);
+            full::start();
+            SetTimer(Some(main), TICK, 2000, None);
+            let code = turn();
+            release_edges(a);
+            return Ok(code);
+        }
         clips::apply(main);
         bind_hotkeys(main);
-        a.look.set((a.light(), sys::transparency()));
         relayout();
         let _ = std::fs::write(cfg::dir().join("started.txt"), "The time of this file is when the desktop was last ready, for tools/startup.ps1.\n");
         switcher::apply();
@@ -641,29 +724,39 @@ fn run() -> Result<i32> {
         opener::apply();
         full::start();
         SetTimer(Some(main), TICK, 2000, None);
-        let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
+        screens::follow(true);
+        let code = turn();
+        screens::stop();
         switcher::stop();
         desk::stop();
         game::stop();
         tray::switch(false, main, (0, 0), 0);
         banner::stop();
-        if let Some(b) = a.bar.get() {
-            appbar::release(b.hwnd);
-        }
+        release_edges(a);
         widgets::close();
-        if let Some(d) = a.dock.get() {
-            appbar::release(d.hwnd);
-        }
         taskbar::restore();
-        if msg.wParam.0 == 0 {
+        if code == 0 {
             own::close_all(); // they only make sense with the desktop
         }
         trace::save();
-        Ok(msg.wParam.0 as i32)
+        Ok(code)
+    }
+}
+
+fn turn() -> i32 {
+    let mut msg = MSG::default();
+    unsafe {
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    msg.wParam.0 as i32
+}
+
+fn release_edges(a: &App) {
+    for h in [a.bar.get().map(|b| b.hwnd), a.dock.get().map(|d| d.hwnd)].into_iter().flatten() {
+        appbar::release(h);
     }
 }
 
@@ -717,6 +810,7 @@ fn main() -> Result<()> {
             Some("preview") => return preview::run(args.get(1).map(String::as_str)),
             Some("shot-list") => return Ok(snap::describe()),
             Some(snap::WORD) => return args.get(1).map_or(Ok(()), |k| snap::run(k)),
+            Some(screens::WORD) => return if screens::settle_on(&args[1..]).is_some() { run().map(drop) } else { Ok(()) },
             Some("info") => return args.get(1).map_or(Ok(()), |p| info::run(p.as_ref())),
             Some("files") => return browse::run(args.get(1).map(|a| opener::folder_of(a))),
             Some("settings") => return settings::run(args.get(1).and_then(|p| p.parse().ok()).unwrap_or(0)),
@@ -763,6 +857,7 @@ fn main() -> Result<()> {
                 "clipboard-list" => 65,
                 "game-list" => 66,
                 "tiles-list" => 68,
+                "screens-list" => 69,
                 "quiz-list" => 67,
                 "timer" => 24, // with a number of seconds, 0 stops it
                 "tray-list" => 40,
@@ -774,7 +869,8 @@ fn main() -> Result<()> {
                 return PostMessageW(Some(h), COMMAND, WPARAM(0), LPARAM(0));
             }
             let arg = args.get(1).and_then(|a| a.parse().ok()).unwrap_or((c == "lock-try") as isize);
-            let Ok(h) = FindWindowW(w!("LumraWindow"), MAIN) else { return Ok(()) };
+            let to = std::env::var("LUMRA_SCREEN").ok().and_then(|n| n.parse().ok()).unwrap_or(1);
+            let Some(h) = screens::window(to) else { return Ok(()) };
             return PostMessageW(Some(h), COMMAND, WPARAM(n), LPARAM(arg));
         }
         if std::env::var_os("LUMRA_CHILD").is_none() {

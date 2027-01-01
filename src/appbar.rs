@@ -1,4 +1,5 @@
 //! Reserves a strip at the edge of the screen, using the documented "app bar" interface.
+use crate::screens;
 use windows::Win32::{Foundation::*, UI::Shell::*};
 
 pub const NOTIFY: u32 = 0x8000 + 40;
@@ -9,17 +10,24 @@ fn data(h: HWND) -> APPBARDATA {
 }
 
 /// Reserves `size` pixels at this edge (`ABE_TOP` and so on) and returns the granted rectangle.
-pub fn reserve(h: HWND, edge: u32, size: i32, sw: i32, sh: i32) -> RECT {
+pub fn reserve(h: HWND, edge: u32, size: i32) -> RECT {
     let mut d = data(h);
     d.uEdge = edge;
-    d.rc = strip(RECT { left: 0, top: 0, right: sw, bottom: sh }, edge, size);
-    unsafe {
-        SHAppBarMessage(ABM_NEW, &mut d); // harmless if already registered
-        SHAppBarMessage(ABM_QUERYPOS, &mut d);
-        d.rc = strip(d.rc, edge, size); // Windows only moves the outer side
-        SHAppBarMessage(ABM_SETPOS, &mut d);
+    let o = screens::here();
+    d.rc = strip(o, edge, size);
+    if !screens::pretended() {
+        ask_for(&mut d, edge, size);
     }
-    d.rc
+    RECT { left: d.rc.left - o.left, top: d.rc.top - o.top, right: d.rc.right - o.left, bottom: d.rc.bottom - o.top }
+}
+
+fn ask_for(d: &mut APPBARDATA, edge: u32, size: i32) {
+    unsafe {
+        SHAppBarMessage(ABM_NEW, d); // harmless if already registered
+        SHAppBarMessage(ABM_QUERYPOS, d);
+        d.rc = strip(d.rc, edge, size); // Windows only moves the outer side
+        SHAppBarMessage(ABM_SETPOS, d);
+    }
 }
 
 /// The part of this rectangle that lies along one of its edges and is this wide.

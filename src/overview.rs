@@ -240,6 +240,9 @@ thread_local!(static ME: OnceCell<Rc<Overview>> = const { OnceCell::new() });
 
 /// Windows+Tab: opens it, or closes it again.
 pub fn toggle() {
+    if crate::screens::pass(28, 0) {
+        return;
+    }
     let me = ME.with(|m| {
         if m.get().is_none() {
             let _ = m.set(Overview::new().ok()?);

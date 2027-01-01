@@ -159,7 +159,7 @@ If Lumra crashes, a tiny second process brings the Windows taskbar back and star
 ## Good to know
 
 - **It is young.** It is in daily use on one laptop with Windows 11, and was tried in a virtual machine. Other PCs may show things nobody has seen yet. Please [open an issue](https://github.com/nylla8444/lumra/issues).
-- Only the main screen has the menu bar and the Dock.
+- Every screen has the menu bar and the Dock. Search, the island and widgets are on the main one.
 - Windows keep their own buttons, and other programs' File and Edit menus stay where they are. Both would need code inside other programs.
 - **Games:** it makes way for full-screen games and does not touch them. No maker of anti-cheat software has said whether they mind programs like this one, so decide for yourself.
 - The texts are in English. Dates follow your Windows.

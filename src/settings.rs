@@ -128,7 +128,9 @@ const LOOKS: [(&str, &str); 3] = [("auto", "Like Windows"), ("light", "Light"), 
 
 const IN_A_CORNER: &[(&str, &str)] = &[("", "Nothing"), ("windows", "All windows"), ("desktop", "Desktop"), ("lock", "Lock")];
 
-static PAGES: [Page; 15] = [
+const ON_SCREENS: &[(&str, &str)] = &[("all", "Every screen"), ("main", "Main screen"), ("2", "Screen 2"), ("3", "Screen 3"), ("4", "Screen 4")];
+
+static PAGES: [Page; 16] = [
     Page {
         name: "Appearance",
         sign: Sign::Halves,
@@ -390,6 +392,21 @@ static PAGES: [Page; 15] = [
             &[
                 Row { key: "game.games", label: "Also games", note: "The ones you said yes to", kind: Programs, needs: "game.enabled" },
                 Row { key: "game.not_games", label: "Not games", note: "The ones you said no to", kind: Programs, needs: "game.enabled" },
+            ],
+        ],
+    },
+    Page {
+        name: "Screens",
+        sign: Sign::Windows,
+        colour: [0.24, 0.45, 0.72],
+        groups: &[
+            &[
+                noted("Screen 2 is the first one beside the main screen", under("bar.enabled", row("screens.bar", "Menu bar on", Pick("all", ON_SCREENS)))),
+                noted("One that is not connected counts as the main screen", under("dock.enabled", row("screens.dock", "Dock on", Pick("all", ON_SCREENS)))),
+            ],
+            &[
+                under("dock.enabled", row("screens.windows", "A Dock shows the windows of", Pick("all", &[("all", "Every screen"), ("own", "Its own screen")]))),
+                under("dock.enabled", row("screens.dock_size", "Dock on the other screens", Pick("same", &[("same", "The same size"), ("32", "Small"), ("44", "Medium"), ("60", "Large"), ("80", "Very large")]))),
             ],
         ],
     },

@@ -89,7 +89,7 @@ impl Bar {
         let a = app();
         let h = (a.cfg().n("bar.height", 28.0, 20.0, 60.0) * a.scale).round() as i32;
         if !a.trying.get() {
-            self.y.set(appbar::reserve(self.hwnd, ABE_TOP, h, a.sw, a.sh).top); // moves every full window, so only once
+            self.y.set(appbar::reserve(self.hwnd, ABE_TOP, h).top); // moves every full window, so only once
         }
         *self.surf.borrow_mut() = Some(Surface::new(&a.gfx, self.hwnd, a.sw, h)?);
         self.pick_ink();
@@ -383,6 +383,8 @@ pub fn close_all() {
 
 /// Average brightness (0 to 1) of a part of the screen.
 fn luma(x: i32, y: i32, w: i32, h: i32) -> f32 {
+    let o = crate::screens::here();
+    let (x, y) = (x + o.left, y + o.top);
     unsafe {
         let scr = GetDC(None);
         let dc = CreateCompatibleDC(Some(scr));
@@ -465,7 +467,7 @@ fn logo_items() -> Vec<Item> {
         Item::new("Shut Down...", || { let _ = ask(false); }),
         Item::line(),
         Item::new("Restart Lumra", crate::restart),
-        Item::new("Quit Lumra", || unsafe { PostQuitMessage(0) }),
+        Item::new("Quit Lumra", crate::quit),
     ]
 }
 
@@ -485,7 +487,7 @@ fn own_items() -> Vec<Item> {
         Item::line(),
         Item::new("Open Settings File", crate::settings::open_file),
         Item::new("Restart Lumra", crate::restart),
-        Item::new("Quit Lumra", || unsafe { PostQuitMessage(0) }),
+        Item::new("Quit Lumra", crate::quit),
     ]
 }
 
@@ -589,7 +591,7 @@ impl Win for Bar {
                 let mut p = POINT::default();
                 // It stayed on that title after all.
                 if GetCursorPos(&mut p).is_ok() && WindowFromPoint(p) == self.hwnd
-                    && let Some(z) = self.other(p.x)
+                    && let Some(z) = self.other(p.x - crate::screens::here().left)
                 {
                     let _ = self.click(z);
                 }
@@ -614,9 +616,8 @@ impl Win for Bar {
             appbar::NOTIFY => match w.0 as u32 {
                 ABN_FULLSCREENAPP => crate::full::said(l.0 != 0),
                 ABN_POSCHANGED => {
-                    let a = app();
                     let hh = self.surf.borrow().as_ref().map_or(0, |s| s.h);
-                    self.y.set(appbar::reserve(self.hwnd, ABE_TOP, hh, a.sw, a.sh).top);
+                    self.y.set(appbar::reserve(self.hwnd, ABE_TOP, hh).top);
                 }
                 _ => {}
             },

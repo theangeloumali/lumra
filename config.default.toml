@@ -113,6 +113,12 @@ top_right = ""
 bottom_left = ""
 bottom_right = ""
 
+[screens]
+bar = "all"
+dock = "all"
+windows = "all"
+dock_size = "same"
+
 [lock]
 wallpaper = true        # the lock screen shows the wallpaper, as on a Mac. false leaves the lock screen alone
 mac_style = true        # Lock Screen in the menu shows a large clock and your name. false gives Windows' own lock screen

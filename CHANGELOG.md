@@ -4,6 +4,7 @@ The version is in `Cargo.toml` and `signin/Cargo.toml`, and a release has the ta
 
 ## Unreleased
 
+- Every screen has a menu bar and a Dock, in the size that fits its scaling. Desktop Settings > Screens can put them on one screen only, let each Dock show just the windows on its screen, and make the Dock on the others smaller or larger. A full-screen app only hides what is on its own screen.
 - Windows side by side: Ctrl+Windows+Alt and the arrows move a window to a half or a quarter of the screen, C to the middle, Enter fills the screen and Backspace goes back. Windows that you drag to an edge get the same space around them.
 - Each corner of the screen can show all windows, show the desktop or lock the PC. Both are in Desktop Settings > Windows & Corners.
 - Screenshots as on a Mac: Alt+Shift+3 for the screen, Alt+Shift+4 for a part and Alt+Shift+5 for a window. A small picture waits in the corner to be opened or dragged into a chat. Shortcuts, folder, format and the rest are in Desktop Settings > Screenshots.

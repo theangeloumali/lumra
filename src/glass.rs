@@ -3,6 +3,7 @@
 use crate::{
     gfx::register,
     lens::{self, Piece},
+    screens,
 };
 use std::cell::{Cell, RefCell};
 use windows::{
@@ -15,7 +16,7 @@ use windows::{
         Foundation::*,
         Graphics::{Direct2D::Common::D2D_RECT_F, Dwm::*},
         System::WinRT::{Composition::ICompositorDesktopInterop, *},
-        UI::{HiDpi::GetDpiForSystem, WindowsAndMessaging::*},
+        UI::WindowsAndMessaging::*,
     },
     core::*,
 };
@@ -90,7 +91,7 @@ impl Pane {
         let geo = c.CreateRoundedRectangleGeometry()?;
         root.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
         // A soft shadow below the glass. The blurred picture is opaque, so the shadow only shows around it.
-        let k = unsafe { GetDpiForSystem() } as f32 / 96.0;
+        let k = screens::scale();
         let shape = c.CreateShapeVisual()?;
         let shape_geo = c.CreateRoundedRectangleGeometry()?;
         let fill = c.CreateSpriteShapeWithGeometry(&shape_geo)?;
@@ -191,7 +192,7 @@ impl Glass {
             let base = c.comp.CreateContainerVisual()?;
             target.SetRoot(&base)?;
             let tint_brush = c.comp.CreateColorBrush()?;
-            let margin = (36.0 * GetDpiForSystem() as f32 / 96.0).round();
+            let margin = (36.0 * screens::scale()).round();
             let g = Self { hwnd, comp: c.comp.clone(), target, base, margin, tint_brush, panes: Default::default(), at: Default::default(), liquid: Default::default() };
             g.need(1)?;
             Ok(g)
@@ -214,8 +215,8 @@ impl Glass {
         if !l.shown || !lens::on() || l.pieces.len() > lens::MOST {
             return lens::forget(id);
         }
-        let (k, m) = (unsafe { GetDpiForSystem() } as f32 / 96.0, self.margin as i32);
-        let (at, size) = (self.at.get(), self.base.Size().unwrap_or_default());
+        let (k, m) = (screens::scale(), self.margin as i32);
+        let (at, size) = (screens::on_screen(self.at.get()), self.base.Size().unwrap_or_default());
         lens::tell(lens::Scene {
             hwnd: id,
             shape: lens::Shape {
@@ -262,6 +263,7 @@ impl Glass {
         self.at.set((x, y));
         self.shape(0.0, 0.0, w as f32, h as f32, radius)?;
         unsafe {
+            let (x, y) = screens::on_screen((x, y));
             SetWindowPos(self.hwnd, None, x - m, y - m, w + 2 * m, h + 2 * m, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER)
         }
     }
@@ -272,7 +274,7 @@ impl Glass {
             return Ok(());
         }
         self.change(|_| ());
-        let m = self.margin as i32;
+        let (m, (x, y)) = (self.margin as i32, screens::on_screen((x, y)));
         unsafe { SetWindowPos(self.hwnd, None, x - m, y - m, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER) }
     }
 

@@ -287,6 +287,9 @@ pub fn tint() {
 
 /// Opens Edit Widgets, or closes it.
 pub fn edit() {
+    if crate::screens::pass(60, 0) {
+        return;
+    }
     started();
     let d = me();
     if d.gallery.get().is_none() {

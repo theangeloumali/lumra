@@ -42,6 +42,7 @@ function Assert-OurKeys([int[]]$more = @()) {
 function To-Front([IntPtr]$h, [int[]]$more = @()) {
     if ([GD.W]::GetForegroundWindow() -eq $h) { return }
     Real-Pixels; $r = New-Object GD.W+R; [void][GD.W]::GetWindowRect($h, [ref]$r); $was = New-Object GD.W+P; [void][GD.W]::GetCursorPos([ref]$was)
+    [GD.W]::mouse_event(1, 0, 0, 0, [UIntPtr]::Zero); [void][GD.W]::SetWindowPos($h, [IntPtr](-1), 0, 0, 0, 0, 0x13); Start-Sleep -Milliseconds 100
     [void][GD.W]::SetCursorPos($r.L + (Scaled 150), $r.T + (Scaled 18)); Start-Sleep -Milliseconds 100; Assert-Ours $more
     foreach ($m in 2, 4) { [GD.W]::mouse_event($m, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }
     [void][GD.W]::SetCursorPos($was.X, $was.Y); Start-Sleep -Milliseconds 150

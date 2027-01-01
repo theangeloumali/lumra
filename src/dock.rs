@@ -12,7 +12,7 @@ use crate::{
     icons::{self, APPS, BIN, Icons},
     menu::{At, Item},
     pace::Pace,
-    pinned,
+    pinned, screens,
     side::{Floor, SIDES, Side, whole},
     stack::{self, Stack},
     sys, taskbar, tasks, trace,
@@ -238,7 +238,8 @@ struct Landing(Rc<Dock>);
 impl Drops for Landing {
     fn over(&self, files: &[PathBuf], x: i32, y: i32) -> Option<Goal> {
         let d = &self.0;
-        let (x, up) = d.floor.get().back(x as f32, y as f32);
+        let o = screens::here();
+        let (x, up) = d.floor.get().back((x - o.left) as f32, (y - o.top) as f32);
         if up > d.reach() || !files.iter().all(|f| f.is_dir()) {
             return None;
         }
@@ -579,7 +580,7 @@ impl Dock {
         self.stop();
         self.stand();
         let side = self.side();
-        if a.trying.get() {
+        if a.trying.get() || !screens::first() {
             // The rest waits until the slider lets go: it moves every full window and reads all icons again.
         } else if a.cfg().b("dock.hide_windows_taskbar", true) {
             taskbar::hide();
@@ -595,7 +596,7 @@ impl Dock {
                 Side::Left => ABE_LEFT,
                 Side::Right => ABE_RIGHT,
             };
-            appbar::reserve(self.hwnd, edge, self.strip(), a.sw, a.sh);
+            appbar::reserve(self.hwnd, edge, self.strip());
         }
         if !a.trying.get() {
             self.icons.renew();
@@ -777,7 +778,7 @@ impl Dock {
 
     /// Where a window goes when it is minimised, and comes from: its icon. A hidden dock comes out for that.
     pub fn place_of(&self, h: HWND) -> Option<RECT> {
-        if self.covered.get() {
+        if self.covered.get() || !screens::is_here(h) {
             return None;
         }
         let i = self.tiles.borrow().iter().position(|t| t.wins.contains(&h))?;
@@ -787,7 +788,8 @@ impl Dock {
             self.animate();
         }
         let m = self.size().middle(s);
-        Some(whole(self.floor.get().area((x, x + s), (m - s / 2.0, m + s / 2.0))))
+        let (r, o) = (whole(self.floor.get().area((x, x + s), (m - s / 2.0, m + s / 2.0))), screens::here());
+        Some(RECT { left: r.left + o.left, top: r.top + o.top, right: r.right + o.left, bottom: r.bottom + o.top })
     }
 
     /// The real mouse is on the dock.
@@ -806,7 +808,8 @@ impl Dock {
         }
         let mut p = POINT::default();
         if unsafe { GetCursorPos(&mut p).is_ok() && WindowFromPoint(p) == self.hwnd } {
-            let (x, up) = self.floor.get().back(p.x as f32, p.y as f32);
+            let o = screens::here();
+            let (x, up) = self.floor.get().back((p.x - o.left) as f32, (p.y - o.top) as f32);
             if up <= self.reach() {
                 self.came(x);
             }
@@ -818,9 +821,9 @@ impl Dock {
         if !self.linger.get() || !self.visible.get() || self.shown.get() == 1.0 || self.row.borrow().is_empty() {
             return false; // or it has no icons yet, right after the start
         }
-        let (z, mut p) = (self.size(), POINT::default());
+        let z = self.size();
         let [_, _, l, r] = self.place(&z).1;
-        unsafe { GetCursorPos(&mut p) }.is_ok() && lands_on(self.floor.get().back(p.x as f32, p.y as f32), (l, r), &z)
+        screens::mouse().is_some_and(|p| lands_on(self.floor.get().back(p.x as f32, p.y as f32), (l, r), &z))
     }
 
     pub fn left_alone(&self) {
@@ -850,14 +853,20 @@ impl Dock {
         // Keep running apps in the order they first appeared.
         let old: Vec<String> = self.tiles.borrow().iter().filter(|t| !t.pinned).map(|t| t.entry.id.clone()).collect();
         let mut extra: Vec<Tile> = vec![];
+        let (here, mut elsewhere) = (screens::shown_here(), vec![]);
         for h in apps::windows() {
             let Some(e) = cat.of_window(h).filter(|e| e.id != apps::QUESTION || app().cfg().b("dock.questions", true)) else { continue };
+            if !here(h) {
+                elsewhere.push(e.id);
+                continue;
+            }
             match v.iter_mut().chain(extra.iter_mut()).find(|t| t.entry.id.eq_ignore_ascii_case(&e.id)) {
                 Some(t) => t.wins.push(h),
                 None => extra.push(Tile { entry: e, pinned: false, wins: vec![h] }),
             }
         }
         self.learn(&v, &mut extra);
+        extra.retain(|t| !t.wins.is_empty() || !elsewhere.contains(&t.entry.id));
         self.ring(&[&v[..], &extra[..]].concat());
         for (id, b) in self.bounce.borrow_mut().iter_mut() {
             match v.iter().chain(&extra).find(|t| t.entry.id == *id) {
@@ -899,7 +908,7 @@ impl Dock {
     }
 
     fn follow_taskbar(&self, cat: &apps::Catalog) {
-        if self.holding() {
+        if self.holding() || !screens::first() {
             return;
         }
         if !follows_taskbar() {
@@ -911,7 +920,7 @@ impl Dock {
     }
 
     pub fn look_at_taskbar(&self) {
-        if !self.covered.get() && !self.holding() && follows_taskbar() && pinned::has_changed() {
+        if screens::first() && !self.covered.get() && !self.holding() && follows_taskbar() && pinned::has_changed() {
             let _ = self.reload();
         }
     }
@@ -1111,8 +1120,7 @@ impl Dock {
         let ms = ((now - self.last.replace(now)).as_secs_f32() * 1000.0).min(40.0);
         let toward = |v: f32, t: f32, time: f32| if v < t { (v + ms / time).min(t) } else { (v - ms / time).max(t) };
         let held = self.drag.borrow().as_ref().is_some_and(|d| d.phase == Phase::Held);
-        let mut p = POINT::default();
-        if self.real.get() && (held || self.inside.get()) && unsafe { GetCursorPos(&mut p) }.is_ok() {
+        if self.real.get() && (held || self.inside.get()) && let Some(p) = screens::mouse() {
             let (x, up) = self.floor.get().back(p.x as f32, p.y as f32);
             if held || up <= self.reach() {
                 self.aim.set(x); // newer than the last mouse message
@@ -1187,11 +1195,10 @@ impl Dock {
         self.high.set(up);
         let (n, z) = (self.tiles.borrow().len(), self.size());
         let Some(i) = self.hit().filter(|&i| i < n && !app().menu().open.get()) else { return };
-        let mut c = POINT::default();
-        let near = unsafe { GetCursorPos(&mut c) }.is_ok() && {
+        let near = screens::mouse().is_some_and(|c| {
             let c = self.floor.get().back(c.x as f32, c.y as f32);
             (c.0 - x).hypot(c.1 - up) < 24.0 * app().scale
-        };
+        });
         self.real.set(near); // a test presses without the real mouse
         unsafe { SetCapture(self.hwnd) };
         let b = self.boxes.borrow()[i];

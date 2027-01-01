@@ -139,6 +139,9 @@ fn page() -> bool {
 
 /// Lock Screen in the menu, and the shortcut.
 pub fn lock() {
+    if crate::screens::pass(19, 0) {
+        return;
+    }
     let ours = app().cfg().b("lock.mac_style", true) && !page();
     // A copy with its own settings folder is a test: it never locks the PC.
     if std::env::var_os("LUMRA_CONFIG").is_some() {

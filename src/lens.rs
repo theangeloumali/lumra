@@ -1,3 +1,4 @@
+use crate::screens;
 use std::{
     cell::RefCell,
     collections::{HashMap, hash_map::Entry},
@@ -672,14 +673,15 @@ fn draw() {
     }
 }
 
-fn first_screen(d: &ID3D11Device) -> Result<(IDXGIOutputDuplication, RECT)> {
+fn our_screen(d: &ID3D11Device) -> Result<(IDXGIOutputDuplication, RECT)> {
     unsafe {
         let a = d.cast::<IDXGIDevice>()?.GetAdapter()?;
+        let at = screens::here();
         let mut i = 0;
         loop {
             let o = a.EnumOutputs(i)?;
             let r = o.GetDesc()?.DesktopCoordinates;
-            if r.left <= 0 && r.top <= 0 && r.right > 0 && r.bottom > 0 {
+            if r.left <= at.left && r.top <= at.top && r.right > at.left && r.bottom > at.top {
                 return Ok((o.cast::<IDXGIOutput1>()?.DuplicateOutput(d)?, r));
             }
             i += 1;
@@ -725,7 +727,7 @@ fn watch() {
             s.device.clone()
         };
         if eye.is_none() {
-            eye = device.and_then(|d| first_screen(&d.0).ok());
+            eye = device.and_then(|d| our_screen(&d.0).ok());
         }
         let (dirty, moved) = match eye.as_ref().map(|(d, r)| changes(d, r)) {
             Some(Ok(found)) => found,
