@@ -370,7 +370,7 @@ fn rest(n: usize, p: usize, q: usize, z: &Size, room: (f32, f32)) -> Vec<f32> {
     let left = room.0 + (room.1 - room.0 - total) / 2.0;
     let mid = |i: usize| left + i as f32 * step + z.icon / 2.0 + split * ((i >= p) as i32 + (two && i + q >= n) as i32) as f32;
     let cut = |i: usize| mid(i) - (z.icon + z.space + split) / 2.0;
-    (0..n).map(mid).chain([cut(p), cut(n - q), left - z.pad, left + total + z.pad]).collect()
+    (0..n).map(mid).chain([cut(p), cut(n.saturating_sub(q)), left - z.pad, left + total + z.pad]).collect()
 }
 
 /// The places of `rest` for the current mouse position, given as the position and how far the icons have grown (0 to 1).
@@ -1665,6 +1665,14 @@ impl Win for Dock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dock_without_icons_yet_has_its_place() {
+        let z = Size { icon: 40.0, pad: 12.0, space: 10.0, mag: 1.5, gap: 6.0, label: 34.0 };
+        let at = rest(0, 0, 1, &z, (0.0, 1000.0));
+        assert_eq!(at.len(), 4);
+        assert!(at.iter().all(|x| (400.0..600.0).contains(x)), "{at:?}");
+    }
 
     #[test]
     fn pins_outlive_a_file_that_cannot_be_read() {
