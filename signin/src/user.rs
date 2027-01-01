@@ -6,15 +6,19 @@
 //! (Reading with the user's own rights does not work: the sign-in screen may not ask for them, Windows says 1300.)
 use crate::{log, page::{Me, time_format}, win::wide};
 use windows::{
+    Wdk::{
+        Foundation::OBJECT_ATTRIBUTES,
+        Storage::FileSystem::{FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile},
+    },
     Win32::{
-        Foundation::{GENERIC_ALL, GENERIC_READ, HANDLE, HLOCAL, LUID},
+        Foundation::{GENERIC_ALL, GENERIC_READ, HANDLE, HLOCAL, LUID, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, UNICODE_STRING},
         Security::{Authorization::*, *},
-        Storage::FileSystem::{FILE_READ_DATA, GetDriveTypeW},
-        System::{Registry::*, SystemServices::{ACCESS_DENIED_ACE_TYPE, ACCESS_DENIED_CALLBACK_ACE_TYPE, SE_GROUP_ENABLED}, WindowsProgramming::GetComputerNameW},
+        Storage::FileSystem::{FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_READ, FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetDriveTypeW, QueryDosDeviceW},
+        System::{Registry::*, SystemServices::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE, SE_GROUP_ENABLED}, WindowsProgramming::GetComputerNameW},
     },
     core::*,
 };
-use std::{fs::File, io::Read, os::windows::io::AsRawHandle};
+use std::{fs::File, io::Read, os::windows::io::{AsRawHandle, FromRawHandle}};
 
 /// An account that can sign in here.
 #[derive(Clone)]
@@ -62,6 +66,23 @@ fn local(path: &str) -> bool {
     b.len() > 3 && b[0].is_ascii_alphabetic() && &b[1..3] == b":\\" && unsafe { GetDriveTypeW(PCWSTR(wide(&path[..3]).as_ptr())) } == 3 // DRIVE_FIXED
 }
 
+fn open_without_links(path: &str) -> Option<File> {
+    let path = std::path::absolute(path).ok()?;
+    let path = path.to_str().filter(|p| local(p))?;
+    let mut disk = [0u16; 1024];
+    unsafe { QueryDosDeviceW(PCWSTR(wide(&path[..2]).as_ptr()), Some(&mut disk)) };
+    let mut name: Vec<u16> = disk.into_iter().take_while(|c| *c != 0).chain(path[2..].encode_utf16()).collect();
+    let bytes = u16::try_from(size_of_val(&name[..])).ok()?;
+    let name = UNICODE_STRING { Length: bytes, MaximumLength: bytes, Buffer: PWSTR(name.as_mut_ptr()) };
+    let what = OBJECT_ATTRIBUTES { Length: size_of::<OBJECT_ATTRIBUTES>() as u32, ObjectName: &name, Attributes: OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE, ..Default::default() };
+    let (mut file, mut state) = Default::default();
+    unsafe {
+        let shared = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+        NtCreateFile(&mut file, FILE_GENERIC_READ, &what, &mut state, None, FILE_ATTRIBUTE_NORMAL, shared, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, None, 0).ok().ok()?;
+        Some(File::from_raw_handle(file.0))
+    }
+}
+
 const GROUPS_OF_EVERY_ACCOUNT: [WELL_KNOWN_SID_TYPE; 5] = [WinWorldSid, WinAuthenticatedUserSid, WinBuiltinUsersSid, WinInteractiveSid, WinLocalSid];
 
 fn is_of_this_pc(account: PSID) -> Result<bool> {
@@ -78,18 +99,15 @@ fn is_of_this_pc(account: PSID) -> Result<bool> {
     }
 }
 
-unsafe fn somebody_may_not_read(list: *const ACL) -> Result<bool> {
-    let Some(head) = (unsafe { list.as_ref() }) else { return Ok(false) };
-    for i in 0..head.AceCount as u32 {
+unsafe fn kinds_and_rights(list: *const ACL) -> Result<Vec<(u32, u32)>> {
+    let entries = unsafe { list.as_ref() }.map_or(0, |l| l.AceCount as u32);
+    let one = |i| unsafe {
         let mut entry = std::ptr::null_mut();
-        unsafe { GetAce(list, i, &mut entry)? };
-        let entry = unsafe { &*entry.cast::<ACCESS_DENIED_ACE>() };
-        let denies = matches!(entry.Header.AceType as u32, ACCESS_DENIED_ACE_TYPE | ACCESS_DENIED_CALLBACK_ACE_TYPE);
-        if denies && entry.Mask & (FILE_READ_DATA.0 | GENERIC_READ.0 | GENERIC_ALL.0) != 0 {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+        GetAce(list, i, &mut entry)?;
+        let entry = &*entry.cast::<ACCESS_DENIED_ACE>();
+        Ok((entry.Header.AceType as u32, entry.Mask))
+    };
+    (0..entries).map(one).collect()
 }
 
 fn may_read(sid: &str, f: &File) -> Result<bool> {
@@ -97,6 +115,10 @@ fn may_read(sid: &str, f: &File) -> Result<bool> {
         let (mut rights, mut list) = (PSECURITY_DESCRIPTOR::default(), std::ptr::null_mut());
         GetSecurityInfo(HANDLE(f.as_raw_handle()), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, None, None, Some(&mut list), None, Some(&mut rights)).ok()?;
         let _rights = Owned::new(HLOCAL(rights.0));
+        let entries = kinds_and_rights(list)?;
+        if entries.iter().any(|(kind, _)| !matches!(*kind, ACCESS_ALLOWED_ACE_TYPE | ACCESS_DENIED_ACE_TYPE)) {
+            return Ok(false);
+        }
         let mut account = PSID::default();
         ConvertStringSidToSidW(&HSTRING::from(sid), &mut account)?;
         let _account = Owned::new(HLOCAL(account.0));
@@ -106,7 +128,7 @@ fn may_read(sid: &str, f: &File) -> Result<bool> {
         let mut alone = Owned::new(AUTHZ_CLIENT_CONTEXT_HANDLE::default());
         let with_its_groups = is_of_this_pc(account).unwrap_or(false) && AuthzInitializeContextFromSid(0, account, *manager, None, LUID::default(), None, &mut *alone).is_ok();
         if !with_its_groups {
-            if somebody_may_not_read(list)? {
+            if entries.iter().any(|(kind, rights)| *kind == ACCESS_DENIED_ACE_TYPE && rights & (FILE_READ_DATA.0 | GENERIC_READ.0 | GENERIC_ALL.0) != 0) {
                 return Ok(false);
             }
             AuthzInitializeContextFromSid(AUTHZ_SKIP_TOKEN_GROUPS, account, *manager, None, LUID::default(), None, &mut *alone)?;
@@ -129,7 +151,7 @@ fn may_read(sid: &str, f: &File) -> Result<bool> {
 }
 
 fn read(path: &str, sid: &str) -> Option<Vec<u8>> {
-    let mut f = File::open(Some(path).filter(|p| local(p))?).ok()?;
+    let mut f = open_without_links(path)?;
     let m = f.metadata().ok()?;
     if !m.is_file() || m.len() > 64 << 20 || !may_read(sid, &f).unwrap_or(false) {
         return None;
@@ -206,6 +228,40 @@ mod tests {
         assert_eq!([private, shared, denied], [[true, false, false], [true, true, false], [true, false, false]]);
         let windows = "C:\\Windows\\Web\\Wallpaper\\Windows\\img0.jpg";
         assert_eq!(read(windows, stranger).is_some(), std::path::Path::new(windows).exists());
+    }
+
+    #[test]
+    fn no_link_leads_to_a_picture() {
+        let all = std::env::temp_dir().join(format!("lumra-links-{}", std::process::id()));
+        let (folder, link) = (all.join("folder"), all.join("link"));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("a.bmp"), b"BM12").unwrap();
+        assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).args([&link, &folder]).output().unwrap().status.success());
+        let me = whoami("/user").split('"').nth(3).unwrap().to_string();
+        let seen = [&folder, &link].map(|d| read(d.join("a.bmp").to_str().unwrap(), &me).is_some());
+        let other_way_to_write_it = read(&format!("{}/../folder/a.bmp", folder.display()), &me).is_some();
+        std::fs::remove_dir(&link).unwrap();
+        std::fs::remove_dir_all(&all).unwrap();
+        assert_eq!((seen, other_way_to_write_it), ([true, false], true));
+    }
+
+    #[test]
+    fn rights_of_a_kind_that_is_not_known_show_nothing() {
+        let file = std::env::temp_dir().join(format!("lumra-kinds-{}.bmp", std::process::id()));
+        std::fs::write(&file, b"BM12").unwrap();
+        let open = File::open(&file).unwrap();
+        let me = whoami("/user").split('"').nth(3).unwrap().to_string();
+        let seen = ["D:P(A;;FA;;;WD)", "D:P(OD;;0x1;bf967aba-0de6-11d0-a285-00aa003049e2;;BU)(A;;FA;;;WD)"].map(|rights| {
+            unsafe {
+                let mut list = PSECURITY_DESCRIPTOR::default();
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(&HSTRING::from(rights), SDDL_REVISION_1, &mut list, None).unwrap();
+                let _list = Owned::new(HLOCAL(list.0));
+                SetFileSecurityW(&HSTRING::from(file.as_path()), DACL_SECURITY_INFORMATION, list).unwrap();
+            }
+            [me.as_str(), "S-1-5-19"].map(|sid| may_read(sid, &open).unwrap())
+        });
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(seen, [[true, true], [false, false]]);
     }
 
     #[test]

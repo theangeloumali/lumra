@@ -82,7 +82,7 @@ impl ICredentialProvider_Impl for Provider_Impl {
         if signed_in {
             crate::not_stuck();
         }
-        if !(why == CPUS_UNLOCK_WORKSTATION || why == CPUS_LOGON) || mode().is_empty() || !may_try() {
+        if !(why == CPUS_UNLOCK_WORKSTATION || why == CPUS_LOGON) || mode().is_empty() || overlay::AWAY.load(SeqCst) || !may_try() {
             return Err(E_NOTIMPL.into()); // Windows goes on without us
         }
         if !signed_in && !crate::may_come_first() {
@@ -97,8 +97,8 @@ impl ICredentialProvider_Impl for Provider_Impl {
         s.unlock = why == CPUS_UNLOCK_WORKSTATION;
         if mode() == "pin" {
             let p: Result<ICredentialProvider> = unsafe { CoCreateInstance(&PIN, None, CLSCTX_INPROC_SERVER) };
-            let p = self.did("Windows' PIN part", p)?;
-            self.did("  its scenario", unsafe { p.SetUsageScenario(why, flags) })?;
+            let p = self.did("Windows' PIN part", p).inspect_err(|_| crate::lived())?;
+            self.did("  its scenario", unsafe { p.SetUsageScenario(why, flags) }).inspect_err(|_| crate::lived())?;
             s.inner = Some(Inner { provider: p, field: u32::MAX });
         }
         Ok(())

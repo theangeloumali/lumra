@@ -173,7 +173,7 @@ pub fn show(owner: HWND, user: impl FnOnce() -> User) {
     std::thread::spawn(move || {
         let r = std::panic::catch_unwind(move || run(HWND(owner as *mut _), user));
         let well = matches!(r, Ok(Ok(())));
-        log(format!("page ended: {:?}", r.map(|r| r.map_err(|e| e.code())).map_err(|_| MISTAKE)));
+        log(format!("page ended: {:?}", r.map(|r| r.map_err(|e| e.code())).map_err(|_| "a mistake of ours")));
         WINDOW.store(0, SeqCst);
         PAGE.take();
         wipe(&mut TYPED.lock().unwrap());
@@ -459,7 +459,7 @@ fn run(owner: HWND, user: User) -> Result<()> {
     }
 }
 
-const MISTAKE: &str = "a mistake of ours";
+const CHOSEN: [&str; 2] = ["Esc", "a click"];
 
 /// Gives the screen back to Windows' own sign-in, until this sign-in screen ends.
 fn step_aside(h: HWND, why: &str) {
@@ -469,11 +469,11 @@ fn step_aside(h: HWND, why: &str) {
     AWAY.store(true, SeqCst);
     crate::answered();
     crate::not_stuck();
-    if why != MISTAKE {
-        crate::lived();
-    }
     ask();
     let _ = unsafe { DestroyWindow(h) };
+    if CHOSEN.contains(&why) {
+        crate::lived();
+    }
 }
 
 fn submit(h: HWND, o: &mut Ours) {
@@ -668,7 +668,7 @@ fn key(h: HWND, c: u16, o: &mut Ours) {
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     // A mistake of ours must not take the whole sign-in screen down.
     std::panic::catch_unwind(|| unsafe { handle(h, m, w, l) }).unwrap_or_else(|_| {
-        step_aside(h, MISTAKE);
+        step_aside(h, "a mistake of ours");
         LRESULT(0)
     })
 }
@@ -765,17 +765,33 @@ mod tests {
             after(&gone_well),
             after(&|| ()),
             after(&|| {
-                step_aside(HWND::default(), MISTAKE);
+                step_aside(HWND::default(), "a mistake of ours");
                 gone_well();
             }),
             after(&|| {
-                step_aside(HWND::default(), MISTAKE);
+                step_aside(HWND::default(), "a mistake of ours");
                 result(STATUS_SUCCESS, "");
             }),
+            after(&|| step_aside(HWND::default(), "there is no way to sign in for our page")),
         ];
+        use windows::Win32::UI::Shell::{CPUS_UNLOCK_WORKSTATION, ICredentialProvider};
+        let mode = crate::home().join(MODE);
+        let asked = |how: &str, away: bool| {
+            clean();
+            std::fs::write(&mode, how).unwrap();
+            AWAY.store(away, SeqCst);
+            let asked = std::thread::spawn(|| {
+                let provider: ICredentialProvider = crate::provider::Provider::default().into();
+                unsafe { provider.SetUsageScenario(CPUS_UNLOCK_WORKSTATION, 0) }.is_err()
+            });
+            (asked.join().unwrap(), crate::home().join(STARTS).exists())
+        };
+        let after_esc = asked("on", true);
+        let without_the_pin_part = asked("pin", false);
+        std::fs::remove_file(&mode).unwrap();
         clean();
         AWAY.store(false, SeqCst);
-        assert_eq!(may_come, [true, true, true, false, false, false]);
+        assert_eq!((may_come, after_esc, without_the_pin_part), ([true, true, true, false, false, false, false], (true, false), (true, false)));
     }
 
     #[test]
