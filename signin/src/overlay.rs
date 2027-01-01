@@ -122,6 +122,7 @@ pub fn result(status: NTSTATUS, words: &str) {
     *WORDS.lock().unwrap() = said(status, words).into();
     if status.is_ok() {
         crate::not_stuck();
+        ended_in_order();
     } else {
         SENT.store(false, SeqCst);
     }
@@ -135,6 +136,13 @@ pub fn result(status: NTSTATUS, words: &str) {
 pub fn gone_well() {
     if SENT.load(SeqCst) {
         crate::not_stuck();
+    }
+    ended_in_order();
+}
+
+fn ended_in_order() {
+    if !AWAY.load(SeqCst) {
+        crate::lived();
     }
 }
 
@@ -165,7 +173,7 @@ pub fn show(owner: HWND, user: impl FnOnce() -> User) {
     std::thread::spawn(move || {
         let r = std::panic::catch_unwind(move || run(HWND(owner as *mut _), user));
         let well = matches!(r, Ok(Ok(())));
-        log(format!("page ended: {:?}", r.map(|r| r.map_err(|e| e.code())).map_err(|_| "a mistake of ours")));
+        log(format!("page ended: {:?}", r.map(|r| r.map_err(|e| e.code())).map_err(|_| MISTAKE)));
         WINDOW.store(0, SeqCst);
         PAGE.take();
         wipe(&mut TYPED.lock().unwrap());
@@ -451,6 +459,8 @@ fn run(owner: HWND, user: User) -> Result<()> {
     }
 }
 
+const MISTAKE: &str = "a mistake of ours";
+
 /// Gives the screen back to Windows' own sign-in, until this sign-in screen ends.
 fn step_aside(h: HWND, why: &str) {
     log(format!("Windows' own sign-in goes on: {why}"));
@@ -459,6 +469,9 @@ fn step_aside(h: HWND, why: &str) {
     AWAY.store(true, SeqCst);
     crate::answered();
     crate::not_stuck();
+    if why != MISTAKE {
+        crate::lived();
+    }
     ask();
     let _ = unsafe { DestroyWindow(h) };
 }
@@ -655,7 +668,7 @@ fn key(h: HWND, c: u16, o: &mut Ours) {
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     // A mistake of ours must not take the whole sign-in screen down.
     std::panic::catch_unwind(|| unsafe { handle(h, m, w, l) }).unwrap_or_else(|_| {
-        step_aside(h, "a mistake of ours");
+        step_aside(h, MISTAKE);
         LRESULT(0)
     })
 }
@@ -730,6 +743,39 @@ mod tests {
     fn nothing_is_said_after_a_yes() {
         assert_eq!(said(STATUS_SUCCESS, "Try again"), "");
         assert_eq!(said(NTSTATUS(0xc000006d_u32 as i32), "The PIN is incorrect. Try again.\nmore"), "The PIN is incorrect. Try again.");
+    }
+
+    #[test]
+    fn only_crashes_keep_the_page_away() {
+        use crate::names::*;
+        let clean = || [STARTS, SENDS, ALONE].iter().for_each(|f| drop(std::fs::remove_file(crate::home().join(f))));
+        let after = |end: &dyn Fn()| {
+            clean();
+            for _ in 0..ENOUGH {
+                AWAY.store(false, SeqCst);
+                SENT.store(false, SeqCst);
+                assert!(crate::may_try());
+                end();
+            }
+            crate::may_try()
+        };
+        let may_come = [
+            after(&|| step_aside(HWND::default(), "Esc")),
+            after(&|| result(STATUS_SUCCESS, "")),
+            after(&gone_well),
+            after(&|| ()),
+            after(&|| {
+                step_aside(HWND::default(), MISTAKE);
+                gone_well();
+            }),
+            after(&|| {
+                step_aside(HWND::default(), MISTAKE);
+                result(STATUS_SUCCESS, "");
+            }),
+        ];
+        clean();
+        AWAY.store(false, SeqCst);
+        assert_eq!(may_come, [true, true, true, false, false, false]);
     }
 
     #[test]

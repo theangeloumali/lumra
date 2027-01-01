@@ -7,12 +7,14 @@
 use crate::{log, page::{Me, time_format}, win::wide};
 use windows::{
     Win32::{
-        Storage::FileSystem::GetDriveTypeW,
-        System::Registry::*,
+        Foundation::{GENERIC_ALL, GENERIC_READ, HANDLE, HLOCAL, LUID},
+        Security::{Authorization::*, *},
+        Storage::FileSystem::{FILE_READ_DATA, GetDriveTypeW},
+        System::{Registry::*, SystemServices::{ACCESS_DENIED_ACE_TYPE, ACCESS_DENIED_CALLBACK_ACE_TYPE, SE_GROUP_ENABLED}, WindowsProgramming::GetComputerNameW},
     },
     core::*,
 };
-use std::io::Read;
+use std::{fs::File, io::Read, os::windows::io::AsRawHandle};
 
 /// An account that can sign in here.
 #[derive(Clone)]
@@ -60,10 +62,76 @@ fn local(path: &str) -> bool {
     b.len() > 3 && b[0].is_ascii_alphabetic() && &b[1..3] == b":\\" && unsafe { GetDriveTypeW(PCWSTR(wide(&path[..3]).as_ptr())) } == 3 // DRIVE_FIXED
 }
 
-fn read(path: &str) -> Option<Vec<u8>> {
-    let mut f = std::fs::File::open(Some(path).filter(|p| local(p))?).ok()?;
+const GROUPS_OF_EVERY_ACCOUNT: [WELL_KNOWN_SID_TYPE; 5] = [WinWorldSid, WinAuthenticatedUserSid, WinBuiltinUsersSid, WinInteractiveSid, WinLocalSid];
+
+fn is_of_this_pc(account: PSID) -> Result<bool> {
+    unsafe {
+        let (mut name, mut n) = ([0u16; 256], 256);
+        GetComputerNameW(Some(PWSTR(name.as_mut_ptr())), &mut n)?;
+        let (mut sid, mut size) = ([0u32; SECURITY_MAX_SID_SIZE as usize / 4], SECURITY_MAX_SID_SIZE);
+        let (mut place, mut m, mut kind) = ([0u16; 256], 256, SID_NAME_USE::default());
+        let pc = PSID(sid.as_mut_ptr().cast());
+        LookupAccountNameW(None, PCWSTR(name.as_ptr()), Some(pc), &mut size, Some(PWSTR(place.as_mut_ptr())), &mut m, &mut kind)?;
+        let mut same = BOOL::default();
+        EqualDomainSid(account, pc, &mut same)?;
+        Ok(same.as_bool())
+    }
+}
+
+unsafe fn somebody_may_not_read(list: *const ACL) -> Result<bool> {
+    let Some(head) = (unsafe { list.as_ref() }) else { return Ok(false) };
+    for i in 0..head.AceCount as u32 {
+        let mut entry = std::ptr::null_mut();
+        unsafe { GetAce(list, i, &mut entry)? };
+        let entry = unsafe { &*entry.cast::<ACCESS_DENIED_ACE>() };
+        let denies = matches!(entry.Header.AceType as u32, ACCESS_DENIED_ACE_TYPE | ACCESS_DENIED_CALLBACK_ACE_TYPE);
+        if denies && entry.Mask & (FILE_READ_DATA.0 | GENERIC_READ.0 | GENERIC_ALL.0) != 0 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn may_read(sid: &str, f: &File) -> Result<bool> {
+    unsafe {
+        let (mut rights, mut list) = (PSECURITY_DESCRIPTOR::default(), std::ptr::null_mut());
+        GetSecurityInfo(HANDLE(f.as_raw_handle()), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, None, None, Some(&mut list), None, Some(&mut rights)).ok()?;
+        let _rights = Owned::new(HLOCAL(rights.0));
+        let mut account = PSID::default();
+        ConvertStringSidToSidW(&HSTRING::from(sid), &mut account)?;
+        let _account = Owned::new(HLOCAL(account.0));
+
+        let mut manager = Owned::new(AUTHZ_RESOURCE_MANAGER_HANDLE::default());
+        AuthzInitializeResourceManager(AUTHZ_RM_FLAG_NO_AUDIT.0, None, None, None, None, &mut *manager)?;
+        let mut alone = Owned::new(AUTHZ_CLIENT_CONTEXT_HANDLE::default());
+        let with_its_groups = is_of_this_pc(account).unwrap_or(false) && AuthzInitializeContextFromSid(0, account, *manager, None, LUID::default(), None, &mut *alone).is_ok();
+        if !with_its_groups {
+            if somebody_may_not_read(list)? {
+                return Ok(false);
+            }
+            AuthzInitializeContextFromSid(AUTHZ_SKIP_TOKEN_GROUPS, account, *manager, None, LUID::default(), None, &mut *alone)?;
+        }
+        let mut sids = [[0u32; SECURITY_MAX_SID_SIZE as usize / 4]; GROUPS_OF_EVERY_ACCOUNT.len()];
+        let mut groups = [SID_AND_ATTRIBUTES::default(); GROUPS_OF_EVERY_ACCOUNT.len()];
+        for ((kind, sid), group) in GROUPS_OF_EVERY_ACCOUNT.into_iter().zip(&mut sids).zip(&mut groups) {
+            *group = SID_AND_ATTRIBUTES { Sid: PSID(sid.as_mut_ptr().cast()), Attributes: SE_GROUP_ENABLED as u32 };
+            CreateWellKnownSid(kind, None, Some(group.Sid), &mut SECURITY_MAX_SID_SIZE.clone())?;
+        }
+        let mut member = Owned::new(AUTHZ_CLIENT_CONTEXT_HANDLE::default());
+        AuthzAddSidsToContext(*alone, Some(groups.as_ptr()), groups.len() as u32, None, 0, &mut *member)?;
+
+        let (mut granted, mut error) = (0, 0);
+        let request = AUTHZ_ACCESS_REQUEST { DesiredAccess: FILE_READ_DATA.0, ..Default::default() };
+        let mut reply = AUTHZ_ACCESS_REPLY { ResultListLength: 1, GrantedAccessMask: &mut granted, Error: &mut error, ..Default::default() };
+        AuthzAccessCheck(Default::default(), *member, &request, None, rights, None, &mut reply, None)?;
+        Ok(error == 0 && granted & FILE_READ_DATA.0 != 0)
+    }
+}
+
+fn read(path: &str, sid: &str) -> Option<Vec<u8>> {
+    let mut f = File::open(Some(path).filter(|p| local(p))?).ok()?;
     let m = f.metadata().ok()?;
-    if !m.is_file() || m.len() > 64 << 20 {
+    if !m.is_file() || m.len() > 64 << 20 || !may_read(sid, &f).unwrap_or(false) {
         return None;
     }
     let mut b = Vec::with_capacity(m.len() as usize);
@@ -73,13 +141,13 @@ fn read(path: &str) -> Option<Vec<u8>> {
 
 impl User {
     pub fn read(all: &[Account], start: usize, first: bool) -> Self {
-        let face = |a: &Account| value(HKEY_LOCAL_MACHINE, &format!("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AccountPicture\\Users\\{}", a.sid), "Image192").and_then(|p| read(&p));
+        let face = |a: &Account| value(HKEY_LOCAL_MACHINE, &format!("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AccountPicture\\Users\\{}", a.sid), "Image192").and_then(|p| read(&p, &a.sid));
         let people: Vec<_> = all.iter().map(|a| Person { me: Me { name: a.shown.clone(), face: face(a) }, pin: a.pin }).collect();
         let theirs = |key: &str, name: &str| value(HKEY_USERS, &format!("{}\\Control Panel\\{key}", all[start].sid), name);
         // Before somebody signs in, Windows has not opened their settings. The copy of the wallpaper is where it always is.
         let copy = || value(HKEY_LOCAL_MACHINE, &format!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\{}", all[start].sid), "ProfileImagePath").map(|p| p + "\\AppData\\Roaming\\Microsoft\\Windows\\Themes\\TranscodedWallpaper");
         let wall = theirs("Desktop", "WallPaper").or_else(copy);
-        let w = wall.as_deref().and_then(read);
+        let w = wall.as_deref().and_then(|p| read(p, &all[start].sid));
         log(format!("wallpaper {} of {}, pictures {} of {}", w.is_some(), wall.is_some(), people.iter().filter(|p| p.me.face.is_some()).count(), people.len()));
         Self { people, start, first, known: true, wall: w, clock: time_format(&crate::clock(theirs("International", "sShortTime"))) }
     }
@@ -89,6 +157,57 @@ impl User {
 mod tests {
     use super::*;
 
+    fn whoami(what: &str) -> String {
+        let o = std::process::Command::new("C:\\Windows\\System32\\whoami.exe").args([what, "/fo", "csv", "/nh"]).output().unwrap();
+        String::from_utf8_lossy(&o.stdout).into()
+    }
+
+    #[test]
+    fn the_own_groups_of_an_account_count() {
+        const ADMINISTRATORS: &str = "S-1-5-32-544";
+        let user = whoami("/user");
+        let (name, me) = (user.split('"').nth(1).unwrap(), user.split('"').nth(3).unwrap());
+        let of_this_pc = name.split('\\').next().unwrap().eq_ignore_ascii_case(&std::env::var("COMPUTERNAME").unwrap());
+        let member = whoami("/groups").contains(ADMINISTRATORS);
+        let file = std::env::temp_dir().join(format!("lumra-groups-{}.bmp", std::process::id()));
+        std::fs::write(&file, b"BM12").unwrap();
+        let open = File::open(&file).unwrap();
+        let rights = |args: &[&str]| assert!(std::process::Command::new("icacls").arg(&file).args(args).output().unwrap().status.success());
+        rights(&["/inheritance:r", "/grant:r", &format!("*{ADMINISTRATORS}:R"), "/remove:g", &format!("*{me}")]);
+        let granted = may_read(me, &open).unwrap();
+        rights(&["/grant", "*S-1-1-0:R", "/deny", &format!("*{ADMINISTRATORS}:R")]);
+        let denied = !may_read(me, &open).unwrap();
+        rights(&["/reset"]);
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!((granted, denied), (member && of_this_pc, member || !of_this_pc));
+    }
+
+    #[test]
+    fn only_pictures_that_the_account_may_open() {
+        let me = whoami("/user").split('"').nth(3).unwrap().to_string();
+        let stranger = "S-1-5-19";
+        let own = std::env::temp_dir().join(format!("lumra-own-{}.bmp", std::process::id()));
+        std::fs::write(&own, b"BM12").unwrap();
+        let path = own.to_str().unwrap();
+        let rights = |args: &[&str]| assert!(std::process::Command::new("icacls").arg(path).args(args).output().unwrap().status.success());
+        let seen = || [me.as_str(), stranger, "nobody"].map(|sid| read(path, sid).is_some());
+        rights(&["/inheritance:r", "/grant:r", &format!("*{me}:F")]);
+        let private = seen();
+        rights(&["/grant", "*S-1-5-32-545:R"]);
+        let shared = seen();
+        rights(&["/deny", "*S-1-5-32-546:(WD)"]);
+        let guests_may_not_write = seen();
+        rights(&["/deny", "*S-1-5-32-546:(RD)"]);
+        let guests_may_not_read = seen();
+        rights(&["/remove:d", "*S-1-5-32-546", "/deny", &format!("*{stranger}:R")]);
+        let denied = seen();
+        std::fs::remove_file(&own).unwrap();
+        assert_eq!([guests_may_not_write, guests_may_not_read], [[true, true, false], [true, false, false]]);
+        assert_eq!([private, shared, denied], [[true, false, false], [true, true, false], [true, false, false]]);
+        let windows = "C:\\Windows\\Web\\Wallpaper\\Windows\\img0.jpg";
+        assert_eq!(read(windows, stranger).is_some(), std::path::Path::new(windows).exists());
+    }
+
     #[test]
     fn only_pictures_on_this_pc() {
         assert!(plain(b"\x89PNG\r\n") && plain(b"\xff\xd8\xff\xe0") && plain(b"BM12"));
@@ -97,6 +216,6 @@ mod tests {
         for p in ["", "C:", "C:\\", "\\\\server\\share\\a.png", "\\\\?\\C:\\a.png", "\\\\.\\PhysicalDrive0", "..\\a.png", "C:a.png", "1:\\a.png", "é:\\a.png"] {
             assert!(!local(p), "{p}");
         }
-        assert!(read("C:\\Windows\\System32\\user32.dll").is_none());
+        assert!(read("C:\\Windows\\System32\\user32.dll", "S-1-5-18").is_none());
     }
 }
