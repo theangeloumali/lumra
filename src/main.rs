@@ -263,7 +263,7 @@ impl win::Win for Main {
                 switcher::check();
                 full::check();
                 self.resized(h, false);
-                if cfg::stamp() != a.cfg().stamp {
+                if a.cfg().is_out_of_date() {
                     apply_settings();
                 }
                 game::check();

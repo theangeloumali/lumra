@@ -1,5 +1,6 @@
 //! Settings: a small text file the user can edit. Missing or broken values fall back to defaults.
 use std::{
+    cell::Cell,
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
@@ -13,6 +14,7 @@ pub const DEFAULT: &str = include_str!("../config.default.toml");
 pub struct Cfg {
     map: HashMap<String, String>,
     pub stamp: Option<(SystemTime, u64)>,
+    settled: Cell<bool>,
 }
 
 pub fn dir() -> PathBuf {
@@ -31,6 +33,7 @@ pub fn stamp() -> Option<(SystemTime, u64)> {
 }
 
 const SAVING_TAKES: Duration = Duration::from_secs(2);
+const LONGEST_CLOCK_TICK: Duration = Duration::from_millis(50);
 
 fn saved_text() -> std::io::Result<Option<String>> {
     let text = text_if_there(&file())?;
@@ -116,7 +119,8 @@ impl Cfg {
             let _ = fs::write(&f, DEFAULT);
         }
         let stamp = stamp();
-        Ok(Self { stamp, ..Self::parse(&saved_text()?.unwrap_or_default()) })
+        let same_tick = stamp.is_some_and(|(at, _)| at.elapsed().is_ok_and(|ago| ago < LONGEST_CLOCK_TICK));
+        Ok(Self { stamp, settled: Cell::new(!same_tick), ..Self::parse(&saved_text()?.unwrap_or_default()) })
     }
 
     pub fn parse(text: &str) -> Self {
@@ -132,7 +136,20 @@ impl Cfg {
                 map.insert(format!("{section}.{}", k.trim()), v.to_string());
             }
         }
-        Self { map, stamp: None }
+        Self { map, ..Default::default() }
+    }
+
+    pub fn is_out_of_date(&self) -> bool {
+        if self.stamp != stamp() {
+            return true;
+        }
+        if !self.settled.get() {
+            let Ok(now) = Self::read() else { return false };
+            let same = now.map == self.map;
+            self.settled.set(same && now.settled.get());
+            return !same;
+        }
+        false
     }
 
     /// Changes a value only here, not in the file.
@@ -256,6 +273,32 @@ pub mod tests {
     }
 
     #[test]
+    fn two_texts_saved_in_the_same_tick_of_the_clock_are_told_apart() {
+        with_folder("cfg::tests::two_texts_saved_in_the_same_tick_of_the_clock_are_told_apart", || {
+            let save = |size: u32, at: SystemTime| {
+                fs::write(file(), format!("[dock]\nsize = {size}\n")).unwrap();
+                fs::File::options().write(true).open(file()).unwrap().set_modified(at).unwrap();
+            };
+            let same_tick = SystemTime::now();
+            save(40, same_tick);
+            let first = Cfg::read().unwrap();
+            save(77, same_tick);
+            assert_eq!(first.stamp, stamp());
+            save(77, same_tick - Duration::from_secs(60));
+            let not_taken_over_yet = Cfg { stamp: stamp(), ..first.clone() };
+            assert!(not_taken_over_yet.is_out_of_date() && not_taken_over_yet.is_out_of_date());
+            save(77, same_tick);
+            assert!(first.is_out_of_date());
+            let second = Cfg::read().unwrap();
+            assert!(!second.is_out_of_date() && !second.is_out_of_date());
+            assert_eq!(second.n("dock.size", 50.0, 24.0, 128.0), 77.0);
+            save(40, same_tick - Duration::from_secs(60));
+            assert!(second.is_out_of_date());
+            assert!(Cfg::read().unwrap().settled.get());
+        });
+    }
+
+    #[test]
     fn what_was_read_is_never_taken_for_what_came_later() {
         with_folder("cfg::tests::what_was_read_is_never_taken_for_what_came_later", || {
             fs::write(file(), "[dock]\n").unwrap();
@@ -267,7 +310,7 @@ pub mod tests {
                 }
                 let saved = saving.join().unwrap().is_ok();
                 let now = Cfg::parse(&fs::read_to_string(file()).unwrap());
-                assert!(!saved || last.stamp != stamp() || last.map == now.map, "round {round}");
+                assert!(!saved || last.is_out_of_date() || last.map == now.map, "round {round}");
             }
         });
     }
