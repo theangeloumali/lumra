@@ -3,7 +3,7 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 use windows::Win32::Globalization::{CP_ACP, MB_ERR_INVALID_CHARS, MultiByteToWideChar};
 
@@ -12,7 +12,7 @@ pub const DEFAULT: &str = include_str!("../config.default.toml");
 #[derive(Clone, Default)]
 pub struct Cfg {
     map: HashMap<String, String>,
-    pub stamp: Option<SystemTime>,
+    pub stamp: Option<(SystemTime, u64)>,
 }
 
 pub fn dir() -> PathBuf {
@@ -26,8 +26,19 @@ pub fn file() -> PathBuf {
     dir().join("config.toml")
 }
 
-pub fn stamp() -> Option<SystemTime> {
-    fs::metadata(file()).and_then(|m| m.modified()).ok()
+pub fn stamp() -> Option<(SystemTime, u64)> {
+    fs::metadata(file()).and_then(|m| Ok((m.modified()?, m.len()))).ok()
+}
+
+const SAVING_TAKES: Duration = Duration::from_secs(2);
+
+fn saved_text() -> std::io::Result<Option<String>> {
+    let text = text_if_there(&file())?;
+    let just_changed = || stamp().is_some_and(|(at, _)| at.elapsed().is_ok_and(|ago| ago < SAVING_TAKES));
+    if text.as_deref() == Some("") && just_changed() {
+        return Err(std::io::ErrorKind::ResourceBusy.into());
+    }
+    Ok(text)
 }
 
 pub fn text_if_there(file: &Path) -> std::io::Result<Option<String>> {
@@ -65,7 +76,7 @@ fn whole(utf16: &[u16]) -> std::io::Result<String> {
 
 /// Changes one setting in the user's file. Everything else, comments included, stays as it is.
 pub fn set(section: &str, key: &str, value: &str) -> std::io::Result<()> {
-    let text = text_if_there(&file())?.unwrap_or_else(|| DEFAULT.into());
+    let text = saved_text()?.unwrap_or_else(|| DEFAULT.into());
     fs::write(file(), with(&text, section, key, value))
 }
 
@@ -104,9 +115,8 @@ impl Cfg {
             let _ = fs::create_dir_all(dir());
             let _ = fs::write(&f, DEFAULT);
         }
-        let mut c = Self::parse(&text_if_there(&f)?.unwrap_or_default());
-        c.stamp = stamp();
-        Ok(c)
+        let stamp = stamp();
+        Ok(Self { stamp, ..Self::parse(&saved_text()?.unwrap_or_default()) })
     }
 
     pub fn parse(text: &str) -> Self {
@@ -223,6 +233,42 @@ pub mod tests {
             fs::remove_file(file()).unwrap();
             set("dock", "size", "30").unwrap();
             assert!(fs::read_to_string(file()).unwrap().lines().count() > 20);
+        });
+    }
+
+    #[test]
+    fn a_file_that_is_being_saved_is_read_again() {
+        with_folder("cfg::tests::a_file_that_is_being_saved_is_read_again", || {
+            let moment = SystemTime::now() - std::time::Duration::from_secs(60);
+            let saved = |text: &str| {
+                fs::write(file(), text).unwrap();
+                fs::File::options().write(true).open(file()).unwrap().set_modified(moment).unwrap();
+            };
+            saved("");
+            let emptied_long_ago = Cfg::read().unwrap();
+            saved("[dock]\nsize = 77\n");
+            assert_ne!(emptied_long_ago.stamp, stamp(), "both were saved in the same tick of the clock");
+            fs::write(file(), "").unwrap();
+            assert!(Cfg::read().is_err(), "emptied a moment ago, so the text is still to come");
+            assert!(set("bar", "clock", "\"HH:mm\"").is_err());
+            assert_eq!(fs::read(file()).unwrap(), b"");
+        });
+    }
+
+    #[test]
+    fn what_was_read_is_never_taken_for_what_came_later() {
+        with_folder("cfg::tests::what_was_read_is_never_taken_for_what_came_later", || {
+            fs::write(file(), "[dock]\n").unwrap();
+            for round in 1..400 {
+                let saving = std::thread::spawn(move || fs::write(file(), format!("[dock]\nsize = {}\n{}", 30 + round % 90, "#".repeat(round))));
+                let mut last = Cfg::default();
+                while !saving.is_finished() {
+                    last = Cfg::read().unwrap_or(last);
+                }
+                let saved = saving.join().unwrap().is_ok();
+                let now = Cfg::parse(&fs::read_to_string(file()).unwrap());
+                assert!(!saved || last.stamp != stamp() || last.map == now.map, "round {round}");
+            }
         });
     }
 
