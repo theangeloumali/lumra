@@ -10,6 +10,7 @@ The version is in `Cargo.toml` and `signin/Cargo.toml`, and a release has the ta
 - Uninstalling brings a slideshow back, and the picture of each screen. Before, the wallpaper of Lumra stayed on all of them.
 - The sign-in page no longer stays away after it was left quickly twice, with Esc or by signing in. Only crashes count.
 - The sign-in page only shows pictures that the account itself may open, and does not follow links to other places.
+- Search finds the files on drives in FAT32, such as the one of Google Drive. Before, it found none of them.
 - The release script writes its checksums in Windows PowerShell 5.1 too.
 
 ## 0.2.2, 31 December 2026
