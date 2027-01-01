@@ -10,7 +10,7 @@ $env:CARGO_ENCODED_RUSTFLAGS = @('-C', 'target-feature=+crt-static', "--remap-pa
 try { foreach ($d in $root, "$root\signin") { Push-Location $d; try { cargo build --release --target-dir "$root\target\release-build"; if ($LASTEXITCODE) { throw "The build in $d failed" } } finally { Pop-Location } } } finally { $env:CARGO_ENCODED_RUSTFLAGS = $before }
 $built = "$root\target\release-build\release"
 foreach ($f in 'lumra.exe', 'signin.exe', 'lumra_signin.dll') {
-    $text = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes("$built\$f"))
+    $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes("$built\$f"))
     foreach ($word in $env:USERPROFILE, "Users\$env:USERNAME", $root) { if ($text.IndexOf($word, [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw "$f says where it was built: $word" } }
 }
 if (Test-Path $out) { Remove-Item $out -Recurse }
