@@ -922,7 +922,7 @@ impl Browse {
                 m.push(e("Get Info", "Ctrl+I", |me| me.info()));
                 m.push(e("Tags...", "", |me| me.tag_menu()));
                 if PREVIEW && one.is_some_and(|i| is_image(i) || i.ending() == "pdf") {
-                    m.push(e("Open in Preview", "", |me| if let Some(t) = me.picked().first() { preview(&t.path) }));
+                    m.push(e("Open in Preview", "", |me| if let Some(t) = me.picked().first() { own::preview(&t.path) }));
                 }
                 if one.is_some_and(|i| i.dir) {
                     if v.prefs.tabs {
@@ -1660,17 +1660,6 @@ fn window(dir: Option<&Path>) {
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
     if let Ok(e) = std::env::current_exe() {
         let _ = std::process::Command::new(e).arg(FILES.word).args(dir).spawn();
-    }
-}
-
-/// Opens a picture or a PDF in our own Preview.
-fn preview(p: &Path) {
-    if deeds::only_told(&format!("Preview {p:?}")) {
-        return;
-    }
-    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
-    if let Ok(e) = std::env::current_exe() {
-        let _ = std::process::Command::new(e).arg("preview").arg(p).spawn();
     }
 }
 

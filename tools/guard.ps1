@@ -8,11 +8,15 @@ Add-Type -Namespace GD -Name W -MemberDefinition @"
 [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
 [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
 [DllImport("user32.dll")] public static extern bool GetCursorPos(out P p);
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
 [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
 [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
 public struct P { public int X, Y; }
+public struct R { public int L, T, R2, B; }
 "@
 function Test-Ours([IntPtr]$h, [int[]]$more = @()) {
     $p = [uint32]0; [void][GD.W]::GetWindowThreadProcessId([GD.W]::GetAncestor($h, 2), [ref]$p)
@@ -34,6 +38,13 @@ function Assert-OurKeys([int[]]$more = @()) {
     $o = [uint32]0; [void][GD.W]::GetWindowThreadProcessId($f, [ref]$o); throw "a window of $((Get-Process -Id $o -ErrorAction SilentlyContinue).Name) is in front, which is not part of this test, so no key was pressed"
 }
 # Covers everything with our own wallpaper and waits until it is really on top.
+function To-Front([IntPtr]$h) {
+    if ([GD.W]::GetForegroundWindow() -eq $h) { return }
+    Real-Pixels; $r = New-Object GD.W+R; [void][GD.W]::GetWindowRect($h, [ref]$r); $was = New-Object GD.W+P; [void][GD.W]::GetCursorPos([ref]$was)
+    [void][GD.W]::SetCursorPos($r.L + (Scaled 150), $r.T + (Scaled 18)); Start-Sleep -Milliseconds 100; Assert-Ours
+    foreach ($m in 2, 4) { [GD.W]::mouse_event($m, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }
+    [void][GD.W]::SetCursorPos($was.X, $was.Y); Start-Sleep -Milliseconds 150
+}
 function Start-Cover([string]$Picture = '', [int]$Seconds = 30) {
     $more = if ($Picture) { "-Picture `"$Picture`"" } else { '' }
     $b = Start-Process (Get-Process -Id $PID).Path -ArgumentList "-NoProfile -WindowStyle Hidden -File `"$PSScriptRoot\backdrop.ps1`" -Seconds $Seconds $more" -PassThru -WindowStyle Hidden

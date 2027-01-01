@@ -431,7 +431,7 @@ impl Finder {
     }
 }
 
-fn above(glass: HWND, r: &RECT) -> Vec<isize> {
+pub fn above(glass: HWND, r: &RECT) -> Vec<isize> {
     let mut v = Vec::new();
     let mut h = unsafe { GetTopWindow(None) }.unwrap_or_default();
     while !h.is_invalid() && v.len() < 200 {

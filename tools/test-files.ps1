@@ -12,8 +12,6 @@ Add-Type -Namespace FT -Name W -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
 [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
-[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-[DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, UIntPtr e);
 [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
 public struct R { public int L, T, R2, B; }
 "@
@@ -43,15 +41,8 @@ function Click($p) { $h = [GD.W]::FindWindow('LumraWindow', $script:title); fore
 function Double($p) { foreach ($m in 0x201, 0x202, 0x203, 0x202) { Send $m $p }; Start-Sleep -Milliseconds 200 }
 function Key($k) { [void][FT.W]::PostMessage([GD.W]::FindWindow('LumraWindow', $script:title), 0x100, [IntPtr]$k, [IntPtr]0); Start-Sleep -Milliseconds 120 }
 function Type-Text($t) { foreach ($c in $t.ToCharArray()) { [void][FT.W]::PostMessage([GD.W]::FindWindow('LumraWindow', $script:title), 0x102, [IntPtr][int]$c, [IntPtr]0) }; Start-Sleep -Milliseconds 150 }
-function To-Front {
-    $h = [GD.W]::FindWindow('LumraWindow', $script:title); if ([GD.W]::GetForegroundWindow() -eq $h) { return }
-    $r = New-Object FT.W+R; [void][FT.W]::GetWindowRect($h, [ref]$r); $was = New-Object GD.W+P; [void][GD.W]::GetCursorPos([ref]$was)
-    [void][FT.W]::SetCursorPos($r.L + (Scaled 150), $r.T + (Scaled 18)); Start-Sleep -Milliseconds 100; Assert-Ours
-    foreach ($m in 2, 4) { [FT.W]::mouse_event($m, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }
-    [void][FT.W]::SetCursorPos($was.X, $was.Y); Start-Sleep -Milliseconds 150
-}
 function Chord([byte[]]$keys) {
-    To-Front; Assert-OurKeys
+    To-Front ([GD.W]::FindWindow('LumraWindow', $script:title)); Assert-OurKeys
     foreach ($k in $keys) { [FT.W]::keybd_event($k, 0, 0, [UIntPtr]::Zero) }
     [array]::Reverse($keys); foreach ($k in $keys) { [FT.W]::keybd_event($k, 0, 2, [UIntPtr]::Zero) }
     Start-Sleep -Milliseconds 200

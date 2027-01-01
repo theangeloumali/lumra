@@ -74,6 +74,16 @@ sidebar_hide = ""
 tags_hide = ""
 tag_names = ""
 
+[shots]
+screen_hotkey = "alt+shift+3"
+area_hotkey = "alt+shift+4"
+window_hotkey = "alt+shift+5"
+folder = "pictures"
+format = "png"
+clipboard = true
+sound = true
+stays = 5
+
 [switcher]
 enabled = true          # Alt+Tab as on a Mac, one icon per app. false gives Windows' own Alt+Tab back
 fullscreen = false      # true = also in full-screen apps and games. Anti-cheat programs may not like the keyboard hook it needs

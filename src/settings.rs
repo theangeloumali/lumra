@@ -113,13 +113,20 @@ fn percent(v: f32) -> String {
 fn growth(v: f32) -> String {
     if v < 1.01 { "Off".into() } else { format!("{:.0}%", v * 100.0) }
 }
+fn seconds(v: f32) -> String {
+    match v as i32 {
+        0 => "None".into(),
+        1 => "1 second".into(),
+        n => format!("{n} seconds"),
+    }
+}
 fn wait(v: f32) -> String {
     if v < 1.0 { "At once".into() } else { format!("{:.2} seconds", v / 1000.0) }
 }
 
 const LOOKS: [(&str, &str); 3] = [("auto", "Like Windows"), ("light", "Light"), ("dark", "Dark")];
 
-static PAGES: [Page; 13] = [
+static PAGES: [Page; 14] = [
     Page {
         name: "Appearance",
         sign: Sign::Halves,
@@ -306,6 +313,25 @@ static PAGES: [Page; 13] = [
                 under("search.enabled", row("search.windows_key", "The Windows key opens", Pick("apps", &[("apps", "All apps"), ("search", "Search"), ("start", "Windows' Start menu")]))),
             ],
             &[Row { key: "switcher.fullscreen", label: "In full-screen apps and games too", note: "Anti-cheat programs may not like the keyboard hook it needs", kind: Switch(false), needs: "" }],
+        ],
+    },
+    Page {
+        name: "Screenshots",
+        sign: Sign::Corners,
+        colour: [0.35, 0.36, 0.40],
+        groups: &[
+            &[
+                row("shots.screen_hotkey", "Whole screen", Pick("alt+shift+3", &[("alt+shift+3", "Alt + Shift + 3"), ("ctrl+alt+3", "Ctrl + Alt + 3"), ("", "None")])),
+                noted("Space picks a window instead", row("shots.area_hotkey", "Part of the screen", Pick("alt+shift+4", &[("alt+shift+4", "Alt + Shift + 4"), ("ctrl+alt+4", "Ctrl + Alt + 4"), ("printscreen", "Print Screen"), ("", "None")]))),
+                row("shots.window_hotkey", "One window", Pick("alt+shift+5", &[("alt+shift+5", "Alt + Shift + 5"), ("ctrl+alt+5", "Ctrl + Alt + 5"), ("", "None")])),
+            ],
+            &[
+                noted("In Pictures it is the folder Screenshots", row("shots.folder", "Save in", Pick("pictures", &[("pictures", "Pictures"), ("desktop", "Desktop"), ("documents", "Documents"), ("downloads", "Downloads")]))),
+                row("shots.format", "Format", Pick("png", &[("png", "PNG"), ("jpg", "JPEG")])),
+                row("shots.clipboard", "Copy it too", Switch(true)),
+                row("shots.sound", "Sound", Switch(true)),
+            ],
+            &[noted("Click it, drag it into a chat, or leave it", row("shots.stays", "Small picture in the corner", slide(0.0, 15.0, 1.0, 5.0, ("None", "15 seconds"), seconds)))],
         ],
     },
     Page {

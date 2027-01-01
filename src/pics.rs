@@ -26,6 +26,10 @@ pub struct Pic {
 }
 
 impl Pic {
+    pub fn new(w: u32, h: u32, px: Vec<u32>) -> Self {
+        Self { w, h, px }
+    }
+
     pub fn of(p: Pixels) -> Self {
         Self { w: p.size, h: p.size, px: p.data.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect() }
     }

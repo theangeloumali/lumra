@@ -226,7 +226,7 @@ fn work(file: &mut Option<File>, task: Task, s: &Shared) -> Option<Answer> {
     })
 }
 
-fn wic() -> Result<IWICImagingFactory> {
+pub fn wic() -> Result<IWICImagingFactory> {
     unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }
 }
 

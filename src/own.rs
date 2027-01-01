@@ -4,6 +4,7 @@ use crate::{
     app::{self, App},
     apps,
     cfg::Cfg,
+    deeds,
     gfx::*,
     glass::{Compose, Glass},
     menu::Menu,
@@ -11,6 +12,7 @@ use crate::{
 };
 use std::{
     cell::{Cell, Ref, RefCell},
+    path::Path,
     rc::Rc,
 };
 use windows::{
@@ -97,6 +99,16 @@ pub fn front(h: HWND) {
     }
 }
 
+pub fn preview(p: &Path) {
+    if deeds::only_told(&format!("Preview {p:?}")) {
+        return;
+    }
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    if let Ok(e) = std::env::current_exe() {
+        let _ = std::process::Command::new(e).arg(PREVIEW.word).arg(p).spawn();
+    }
+}
+
 /// Lets the desktop bring a window of ours to the front (26) or minimise it (27), because the dock and its animation are there.
 fn hand(what: usize, h: HWND) -> bool {
     unsafe {
@@ -135,7 +147,7 @@ pub fn close_all() {
 }
 
 /// The shared state with only what a window of its own needs.
-fn install(gfx: Gfx, compose: Compose, scale: f32, main: HWND) -> &'static App {
+pub fn install(gfx: Gfx, compose: Compose, scale: f32, main: HWND) -> &'static App {
     let (sw, sh) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
     let a = app::install(App {
         gfx,

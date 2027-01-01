@@ -27,7 +27,7 @@ $back = Start-Cover -Seconds 75
 try {
     Start-Process $exe; Start-Sleep 4; $first = Desk
     $w = [S.W]::FindWindow('LumraWindow', 'Lumra search')
-    $hk = @(Get-Content "$dir\hotkey.txt"); Check 'all three shortcuts registered' (@($hk -match 'ready').Count -eq 3) ($hk -join ', ')
+    $hk = @(Get-Content "$dir\hotkey.txt"); Check 'all shortcuts registered' (@($hk -match 'ready').Count -eq $hk.Count -and $hk.Count -ge 3) ($hk -join ', ')
     # the real shortcut, Alt+Space
     foreach ($e in @(0x12, 0), @(0x20, 0), @(0x20, 2), @(0x12, 2)) { [S.W]::keybd_event($e[0], 0, $e[1], [UIntPtr]::Zero) }
     Start-Sleep -Milliseconds 700

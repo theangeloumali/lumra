@@ -65,6 +65,7 @@ mod settings;
 mod sheets;
 mod side;
 mod signs;
+mod snap;
 mod stack;
 mod switcher;
 mod sys;
@@ -138,7 +139,8 @@ fn bind_hotkeys(main: HWND) {
     let c = app().cfg();
     let mut note = String::new();
     let find = c.b("search.enabled", true);
-    for (n, key, normal, on) in [(1, "search.hotkey", "alt+space", find), (2, "search.apps_hotkey", "alt+a", find), (3, "lock.hotkey", "ctrl+alt+q", true), (4, "search.clipboard_hotkey", "alt+shift+v", clips::on())] {
+    let own = [(1, "search.hotkey", "alt+space", find), (2, "search.apps_hotkey", "alt+a", find), (3, "lock.hotkey", "ctrl+alt+q", true), (4, "search.clipboard_hotkey", "alt+shift+v", clips::on())];
+    for (n, key, normal, on) in own.into_iter().chain(snap::SHORTCUTS.map(|(n, key, normal, _)| (n, key, normal, true))) {
         let want = c.s(key, normal);
         if !on || want.trim().is_empty() {
             let _ = unsafe { UnregisterHotKey(Some(main), n) };
@@ -418,6 +420,7 @@ impl win::Win for Main {
             WM_HOTKEY if w.0 == 2 => show_apps(),
             WM_HOTKEY if w.0 == 3 => lock::lock(),
             WM_HOTKEY if w.0 == 4 => show_clips(),
+            WM_HOTKEY if w.0 > 4 => snap::pressed(w.0 as i32),
             WM_HOTKEY => toggle_search(),
             switcher::KEY => switcher::key(w, l),
             desk::CLICKED => desk::clicked(l),
@@ -699,6 +702,8 @@ fn main() -> Result<()> {
             Some("folders-restore") => return Ok(opener::give_back()),
             Some("activity") => return activity::run(args.get(1).and_then(|p| p.parse().ok()).unwrap_or(0)),
             Some("preview") => return preview::run(args.get(1).map(String::as_str)),
+            Some("shot-list") => return Ok(snap::describe()),
+            Some(snap::WORD) => return args.get(1).map_or(Ok(()), |k| snap::run(k)),
             Some("info") => return args.get(1).map_or(Ok(()), |p| info::run(p.as_ref())),
             Some("files") => return browse::run(args.get(1).map(|a| opener::folder_of(a))),
             Some("settings") => return settings::run(args.get(1).and_then(|p| p.parse().ok()).unwrap_or(0)),

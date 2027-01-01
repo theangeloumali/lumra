@@ -677,11 +677,12 @@ pub fn hotkey(s: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
             "shift" => mods |= MOD_SHIFT,
             "win" => mods |= MOD_WIN,
             "space" => key = Some(VK_SPACE.0 as u32),
+            "printscreen" => key = Some(VK_SNAPSHOT.0 as u32),
             p if p.len() == 1 && p.as_bytes()[0].is_ascii_alphanumeric() => key = Some(p.to_uppercase().as_bytes()[0] as u32),
             p => key = Some(p.strip_prefix('f')?.parse::<u32>().ok().filter(|n| (1..=12).contains(n))? + 0x6F),
         }
     }
-    key.filter(|_| mods != MOD_NOREPEAT).map(|k| (mods, k))
+    key.filter(|k| mods != MOD_NOREPEAT || *k == VK_SNAPSHOT.0 as u32).map(|k| (mods, k))
 }
 
 #[cfg(test)]
@@ -693,6 +694,7 @@ mod tests {
         assert_eq!(hotkey("alt+space"), Some((MOD_NOREPEAT | MOD_ALT, 0x20)));
         assert_eq!(hotkey("Ctrl + Shift + K"), Some((MOD_NOREPEAT | MOD_CONTROL | MOD_SHIFT, 0x4B)));
         assert_eq!(hotkey("win+f5"), Some((MOD_NOREPEAT | MOD_WIN, 0x74)));
+        assert_eq!(hotkey("printscreen"), Some((MOD_NOREPEAT, 0x2C)));
         for bad in ["", "space", "alt", "alt+banana", "f13"] {
             assert_eq!(hotkey(bad), None, "{bad}");
         }

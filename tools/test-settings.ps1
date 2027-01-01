@@ -56,22 +56,22 @@ try {
     Click (Spot 'dock.autohide'); $on = Saved 'dock.autohide'; $d = Shown 'dock.autohide_delay'; Click (Spot 'dock.autohide')
     Check 'hiding switches on and off' ($on -eq 'true' -and $d -eq '100' -and (Saved 'dock.autohide') -eq 'false')
     # keyboard
-    foreach ($k in 0x09, 0x27) { Key $k }; Start-Sleep -Milliseconds 300; Check 'Tab and the arrow keys move a slider' ([int](Saved 'dock.size') -eq [int]$now + 5) "$(Saved 'dock.size'), $((List)[0])"
+    foreach ($i in 1..4) { if ((List)[0] -notmatch 'focus=Some\(Row\(1\)\)') { Key 0x09 } }; Key 0x27; Start-Sleep -Milliseconds 300; Check 'Tab and the arrow keys move a slider' ([int](Saved 'dock.size') -eq [int]$now + 5) "$(Saved 'dock.size'), $((List)[0])"
     # look and a list of choices
     Click (Spot 'page=Appearance'); $to = if ($Theme -eq 'light') { 'dark' } else { 'light' }; Click (Spot "look=$to"); $c = Saved 'look.theme'; Click (Spot "look=$Theme"); Check 'light and dark' ($c -eq $to -and (Saved 'look.theme') -eq $Theme)
-    Click (Spot 'page=Search'); Click (Spot 'search.hotkey' 0.9); Start-Sleep -Milliseconds 300
+    To-Front (Win); Click (Spot 'page=Search'); Click (Spot 'search.hotkey' 0.9); Start-Sleep -Milliseconds 300
     $menu = Get-Process -Id $me.ProcessId | ForEach-Object { [GD.W]::GetForegroundWindow() }
     $r = New-Object ST.W+R; [void][ST.W]::GetWindowRect($menu, [ref]$r)
     if ($menu -ne (Win) -and (Test-Ours $menu)) { Click @(($r.L + 60), ($r.T + [int](($r.B - $r.T) * 0.5))) $menu }
     Start-Sleep -Milliseconds 400; Check 'a shortcut is chosen from a list' ((Saved 'search.hotkey') -eq 'ctrl+space') (Saved 'search.hotkey')
     Check 'and works at once' ((Get-Content "$dir\hotkey.txt" -Raw) -match 'ctrl\+space: ready') ((Get-Content "$dir\hotkey.txt") -join ', ')
     # what the Windows key opens
-    Click (Spot 'page=Keyboard'); Click (Spot 'search.windows_key' 0.9); Start-Sleep -Milliseconds 300
+    To-Front (Win); Click (Spot 'page=Keyboard'); Click (Spot 'search.windows_key' 0.9); Start-Sleep -Milliseconds 300
     $menu = [GD.W]::GetForegroundWindow(); [void][ST.W]::GetWindowRect($menu, [ref]$r)
     if ($menu -ne (Win) -and (Test-Ours $menu)) { Click @(($r.L + 60), ($r.T + [int](($r.B - $r.T) * 0.5))) $menu }
     Start-Sleep -Milliseconds 400; Check 'the Windows key can open the search' ((Saved 'search.windows_key') -eq 'search') (Saved 'search.windows_key')
     # programs for game mode. The list has the names of the user's own programs, so nothing of it is shown here.
-    Click (Spot 'page=Game Mode'); $sw = [Diagnostics.Stopwatch]::StartNew(); Click (Spot 'game.slow' 0.9)
+    To-Front (Win); Click (Spot 'page=Game Mode'); $sw = [Diagnostics.Stopwatch]::StartNew(); Click (Spot 'game.slow' 0.9)
     for ($i = 0; $i -lt 60 -and [GD.W]::GetForegroundWindow() -eq (Win); $i++) { Start-Sleep -Milliseconds 50 }; $ms = $sw.ElapsedMilliseconds; Start-Sleep -Milliseconds 200
     $menu = [GD.W]::GetForegroundWindow(); [void][ST.W]::GetWindowRect($menu, [ref]$r); $ours = $menu -ne (Win) -and (Test-Ours $menu)
     if ($ours) { Click @(($r.L + 60), ($r.T + 24)) $menu }; Start-Sleep -Milliseconds 400; Check 'a program for game mode is chosen from a list' ((Saved 'game.slow') -match '^[^/]+\.exe$') "after $ms ms"
@@ -96,7 +96,7 @@ try {
     }
     $m = Get-Process -Id $me.ProcessId; "      memory while it is open: private {0:n1} MB, working set {1:n1} MB" -f ($m.PrivateMemorySize64 / 1MB), ($m.WorkingSet64 / 1MB)
     Click (Spot 'Mini'); Start-Sleep -Milliseconds 400; $i = [ST.W]::IsIconic((Win)); Check 'the yellow button puts it away' $i
-    & $exe settings 11; Start-Sleep -Milliseconds 900; Check 'and it comes back, at another page' (-not [ST.W]::IsIconic((Win)) -and (List)[0] -match 'page=Lock Screen active=true') (List)[0]
+    & $exe settings 12; Start-Sleep -Milliseconds 900; Check 'and it comes back, at another page' (-not [ST.W]::IsIconic((Win)) -and (List)[0] -match 'page=Lock Screen active=true') (List)[0]
     Click (Spot 'Close'); Start-Sleep -Milliseconds 500; Check 'the red button closes it and its process' (-not (Get-Process -Id $me.ProcessId -ErrorAction SilentlyContinue))
     & $exe settings; Start-Sleep -Milliseconds 900; $o = [GD.W]::IsWindowVisible((Win)); & $exe quit; Start-Sleep 2; Check 'it closes with the desktop' ($o -and -not (Get-Process lumra -ErrorAction SilentlyContinue))
 } catch { Check "stopped: $_ at line $($_.InvocationInfo.ScriptLineNumber)" $false } finally {

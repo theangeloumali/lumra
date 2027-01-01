@@ -320,6 +320,10 @@ unsafe fn over(out: *mut u32, src: __m128i) {
 }
 
 impl Canvas<'_> {
+    pub fn all(&mut self) -> &mut [u32] {
+        unsafe { std::slice::from_raw_parts_mut(self.bits, (self.w * self.h) as usize) }
+    }
+
     pub fn clear(&self) {
         unsafe { std::ptr::write_bytes(self.bits, 0, (self.w * self.h) as usize) }
     }

@@ -225,7 +225,7 @@ enum Now {
 
 /// The copy has black where a window with round corners lets the desktop through. This makes it clear again. A window
 /// with square corners has a colour there and stays as it is.
-fn round(all: &mut [u32], wide: usize, radius: f32) {
+pub fn round(all: &mut [u32], wide: usize, radius: f32) {
     let (high, n) = (all.len() / wide, radius.ceil() as usize);
     if wide < 2 * n || high < 2 * n || [0, wide - 1, all.len() - wide, all.len() - 1].iter().any(|&i| all[i] & 0xff_ffff != 0) {
         return;

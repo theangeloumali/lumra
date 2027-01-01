@@ -4,6 +4,7 @@ The version is in `Cargo.toml` and `signin/Cargo.toml`, and a release has the ta
 
 ## Unreleased
 
+- Screenshots as on a Mac: Alt+Shift+3 for the screen, Alt+Shift+4 for a part and Alt+Shift+5 for a window. A small picture waits in the corner to be opened or dragged into a chat. Shortcuts, folder, format and the rest are in Desktop Settings > Screenshots.
 - Folders can open with Files instead of File Explorer, also with Windows+E: Desktop Settings > Files > Open folders with. What was set before comes back when you switch it off or uninstall.
 - Files has coloured tags with names of your own, listed in the sidebar. They stay with a file that is renamed or moved, and nothing is written into it. Ctrl+I shows a small window with its size, dates and tags.
 - Files has columns and a gallery, tabs, and a preview of the chosen file at the side. Desktop Settings > Files has the view and the folder of new windows, the size of the icons, the path bar, hidden files and what the sidebar shows, and open windows follow at once.
