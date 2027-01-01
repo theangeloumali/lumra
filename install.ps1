@@ -10,11 +10,11 @@ Move-Old
 New-Item -ItemType Directory -Force $Home2 | Out-Null
 $first = -not (Test-Path $Before)   # later it is an update, and the wallpaper may be another one by now
 if ($first) {
-    [ordered]@{
+    Save-Before ([ordered]@{
         saved     = (Get-Date).ToString('s')
         wallpaper = Read-Value 'HKCU:\Control Panel\Desktop' 'WallPaper'
         values    = @()
-    } | ConvertTo-Json -Depth 4 | Set-Content $Before
+    })
 }
 Stop-Shell
 Copy-Item $new $Exe -Force
