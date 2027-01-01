@@ -5,6 +5,8 @@ Add-Type -Namespace GD -Name W -MemberDefinition @"
 [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint f);
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
+[DllImport("user32.dll")] public static extern uint GetDpiForSystem();
 [DllImport("user32.dll")] public static extern bool GetCursorPos(out P p);
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
@@ -18,6 +20,9 @@ function Test-Ours([IntPtr]$h, [int[]]$more = @()) {
     $q = Get-Process -Id $p -ErrorAction SilentlyContinue
     [bool]($q -and $q.Name -eq 'lumra' -and $q.Path -like '*\target\release\lumra.exe')
 }
+function Screen-Width { Real-Pixels; [GD.W]::GetSystemMetrics(0) }
+function Screen-Height { Real-Pixels; [GD.W]::GetSystemMetrics(1) }
+function Scaled([double]$at100) { [int][Math]::Round($at100 * [GD.W]::GetDpiForSystem() / 96) }
 function Real-Pixels { [void][GD.W]::SetThreadDpiAwarenessContext([IntPtr]::new(-4)) }
 function Assert-Ours([int[]]$more = @()) {
     Real-Pixels

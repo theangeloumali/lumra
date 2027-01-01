@@ -6,6 +6,7 @@ Add-Type -Namespace B -Name W -MemberDefinition @"
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+[DllImport("user32.dll")] public static extern uint GetDpiForSystem();
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
 [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
@@ -36,7 +37,7 @@ try {
     Mouse $dock 0x200 $x $y; Start-Sleep -Milliseconds 300; Mouse $dock 0x205 $x $y; Check 'a right click on the dock opens a menu' (Open)
     Mouse $dock 0x202 $x $y; Check 'a left click on the dock closes it first' (-not (Open))
     $t = Get-Content "$dir\config.toml" -Raw; $t.Replace('height = 28', 'height = 40') | Set-Content "$dir\config.toml"; Start-Sleep 3
-    $q = New-Object B.W+R; [void][B.W]::GetWindowRect($bar, [ref]$q); Check 'a saved setting applies by itself' ($q.Bt - $q.T -eq 50) "bar is $($q.Bt - $q.T) pixels high (40 at 125%)"
+    $q = New-Object B.W+R; [void][B.W]::GetWindowRect($bar, [ref]$q); Check 'a saved setting applies by itself' ($q.Bt - $q.T -eq [Math]::Round(40 * [B.W]::GetDpiForSystem() / 96)) "bar is $($q.Bt - $q.T) pixels high"
     'height = [[[ broken' | Set-Content "$dir\config.toml"; Start-Sleep 3
     $o = [IntPtr]0; Check 'a broken settings file does not break it' ([B.W]::SendMessageTimeout($main, 0, [IntPtr]0, [IntPtr]0, 2, 2000, [ref]$o) -ne 0)
     Check 'no crash happened' ($first -and (Desk) -eq $first)

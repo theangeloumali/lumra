@@ -53,11 +53,11 @@ function Behind($h) { $mine = @(Wins 'widget' | Where-Object { [WG.W]::IsWindowV
 
 $dir = Join-Path ([IO.Path]::GetTempPath()) "lumra-widgets-$(Get-Date -Format yyyyMMddHHmmss)"
 New-Item -ItemType Directory $dir | Out-Null; $env:LUMRA_CONFIG = $dir
-(Get-Content "$PSScriptRoot\..\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false') | Set-Content "$dir\config.toml"
+(Get-Content "$PSScriptRoot\..\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false').Replace('files = true', 'files = false') | Set-Content "$dir\config.toml"
 $front = [WG.W]::GetForegroundWindow(); $map = $null; $cover = $null; $shell = $null
 try {
     $map = Start-Process "$env:WINDIR\System32\charmap.exe" -PassThru; [void](Wait { $map.Refresh(); $map.MainWindowHandle -ne 0 } 30000); $other = $map.MainWindowHandle; if ($other -eq 0) { throw 'Character Map did not open' }
-    Start-Process $exe; [void](Wait { @(Wins 'main').Count -and @(Get-Process lumra).Count -ge 2 } 30000); Start-Sleep 3; $p = Get-Process lumra | Sort-Object StartTime | Select-Object -Last 1
+    Start-Process $exe; [void](Wait { @(Wins 'main').Count -and @(Get-Process lumra).Count -ge 2 } 30000); Start-Sleep 3; $owner = [uint32]0; [void][GD.W]::GetWindowThreadProcessId((Wins 'main')[0], [ref]$owner); $p = Get-Process -Id $owner
     [void](Wait { (Fact 'cards') -eq '0' } 10000)
     Check 'without widgets there is nothing' ((Fact 'cards') -eq '0' -and -not @(Wins 'widget').Count -and -not @(Wins 'widgets').Count) "$(@(List)[0]), $(@(Wins 'widget').Count) and $(@(Wins 'widgets').Count) windows"
     $m0 = Mem
