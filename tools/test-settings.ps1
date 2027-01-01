@@ -38,12 +38,12 @@ $front = [GD.W]::GetForegroundWindow(); $cover = $null
 try {
     if ($Shots) { $cover = Start-Cover "$root\assets\folds-$Theme.png" 40 }
     Start-Process $exe; Start-Sleep 3
-    $t = [Diagnostics.Stopwatch]::StartNew(); & $exe settings 3
+    $t = [Diagnostics.Stopwatch]::StartNew(); & $exe settings 4
     for ($i = 0; $i -lt 60 -and -not ([GD.W]::IsWindowVisible((Win))); $i++) { Start-Sleep -Milliseconds 25 }; $ms = $t.ElapsedMilliseconds; Start-Sleep -Milliseconds 400
     Check 'it opens at the Dock page' ((List)[0] -match 'page=Dock') "after $ms ms"
     $me = Get-CimInstance Win32_Process -Filter "Name='lumra.exe'" | Where-Object CommandLine -match 'settings'
     Check 'the dock shows it as an app' ((Told 'dock-list' 'dock.txt') -match '^Desktop Settings \| .*windows=1')
-    & $exe settings 3; Start-Sleep -Milliseconds 300
+    & $exe settings 4; Start-Sleep -Milliseconds 300
     Check 'opening it again brings no second one' (@(Get-CimInstance Win32_Process -Filter "Name='lumra.exe'" | Where-Object CommandLine -match 'settings').Count -eq 1)
     # a slider: the dock changes while it moves, the file only when it is let go
     $a = Wide; Send 0x200 (Spot 'dock.size'); Send 0x201 (Spot 'dock.size' 0.3); Send 0x200 (Spot 'dock.size' 0.6) (Win) 1; $b = Wide; $file = Saved 'dock.size'; $now = Shown 'dock.size'
@@ -96,7 +96,7 @@ try {
     }
     $m = Get-Process -Id $me.ProcessId; "      memory while it is open: private {0:n1} MB, working set {1:n1} MB" -f ($m.PrivateMemorySize64 / 1MB), ($m.WorkingSet64 / 1MB)
     Click (Spot 'Mini'); Start-Sleep -Milliseconds 400; $i = [ST.W]::IsIconic((Win)); Check 'the yellow button puts it away' $i
-    & $exe settings 9; Start-Sleep -Milliseconds 900; Check 'and it comes back, at another page' (-not [ST.W]::IsIconic((Win)) -and (List)[0] -match 'page=Lock Screen active=true') (List)[0]
+    & $exe settings 10; Start-Sleep -Milliseconds 900; Check 'and it comes back, at another page' (-not [ST.W]::IsIconic((Win)) -and (List)[0] -match 'page=Lock Screen active=true') (List)[0]
     Click (Spot 'Close'); Start-Sleep -Milliseconds 500; Check 'the red button closes it and its process' (-not (Get-Process -Id $me.ProcessId -ErrorAction SilentlyContinue))
     & $exe settings; Start-Sleep -Milliseconds 900; $o = [GD.W]::IsWindowVisible((Win)); & $exe quit; Start-Sleep 2; Check 'it closes with the desktop' ($o -and -not (Get-Process lumra -ErrorAction SilentlyContinue))
 } catch { Check "stopped: $_ at line $($_.InvocationInfo.ScriptLineNumber)" $false } finally {

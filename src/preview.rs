@@ -308,7 +308,6 @@ fn say(t: Trouble, name: &str) -> (String, String) {
     }
 }
 
-const BLUE: [f32; 3] = [0.0, 0.48, 1.0];
 
 /// Where the bar for scrolling lies between two places, when this part of everything is seen. It never gets very short.
 fn thumb(seen: (f64, f64), from: f32, to: f32) -> (f32, f32) {

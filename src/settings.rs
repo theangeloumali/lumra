@@ -3,11 +3,14 @@ use crate::{
     app::app,
     apps,
     cfg::{self, Cfg},
+    field::{Did, Field},
+    folder,
     game,
     gfx::*,
     lock,
     menu::{At, Item},
     own::{self, CORNER, Frame, Inside, SETTINGS},
+    sets,
     side::SIDES,
     signs::{Sign, sign},
     walls::{self, Shots},
@@ -33,9 +36,9 @@ use windows::{
 use windows_numerics::Vector2;
 
 pub const WALLPAPER: usize = 2;
-pub const DOCK: usize = 3;
-pub const BAR: usize = 5;
-pub const ISLAND: usize = 6;
+pub const DOCK: usize = 4;
+pub const BAR: usize = 6;
+pub const ISLAND: usize = 7;
 
 struct Slide {
     from: f32,
@@ -59,6 +62,8 @@ enum Kind {
     Grid,
     /// Programs, chosen from the ones that are running.
     Programs,
+    Folders,
+    Ready,
 }
 use Kind::*;
 
@@ -72,6 +77,12 @@ struct Row {
 
 const fn row(key: &'static str, label: &'static str, kind: Kind) -> Row {
     Row { key, label, note: "", kind, needs: "" }
+}
+const fn under(needs: &'static str, row: Row) -> Row {
+    Row { needs, ..row }
+}
+const fn noted(note: &'static str, row: Row) -> Row {
+    Row { note, ..row }
 }
 const fn slide(from: f32, to: f32, step: f32, usual: f32, ends: (&'static str, &'static str), say: fn(f32) -> String) -> Kind {
     Slide(self::Slide { from, to, step, usual, ends, say })
@@ -106,22 +117,24 @@ fn wait(v: f32) -> String {
 
 const LOOKS: [(&str, &str); 3] = [("auto", "Like Windows"), ("light", "Light"), ("dark", "Dark")];
 
-static PAGES: [Page; 11] = [
+static PAGES: [Page; 12] = [
     Page {
         name: "Appearance",
         sign: Sign::Halves,
         colour: [0.13, 0.13, 0.15],
         groups: &[
             &[row("look.theme", "Appearance", Looks)],
+            &[noted("Glass, sizes and corners in one go", row("", "Ready-made look", Ready))],
             &[
                 row("look.accent", "Accent colour", Pick("neutral", &crate::hue::NAMES)),
                 row("look.corner", "Corners", slide(0.0, 40.0, 1.0, 20.0, ("Square", "Round"), plain)),
+                row("look.font", "Font", Pick("Inter", &[("Inter", "Inter"), ("Segoe UI Variable Text", "Segoe UI"), ("Bahnschrift", "Bahnschrift"), ("Calibri", "Calibri"), ("Verdana", "Verdana")])),
             ],
         ],
     },
     Page {
         name: "Glass",
-        sign: Sign::Halves,
+        sign: Sign::Drop(true),
         colour: [0.45, 0.46, 0.50],
         groups: &[
             &[
@@ -136,26 +149,36 @@ static PAGES: [Page; 11] = [
             ],
         ],
     },
-    Page { name: "Wallpaper", sign: Sign::Picture, colour: [0.20, 0.60, 0.95], groups: &[&[row("", "", Wall)], &[Row { key: "desktop.menu", label: "Right-click on the desktop opens Lumra's menu", note: "With Shift, Windows' own", kind: Switch(true), needs: "" }], &[row("", "", Grid)]] },
+    Page { name: "Wallpaper", sign: Sign::Picture, colour: [0.20, 0.60, 0.95], groups: &[&[row("", "", Wall)], &[row("", "", Grid)]] },
+    Page {
+        name: "Desktop",
+        sign: Sign::Windows,
+        colour: [0.95, 0.55, 0.15],
+        groups: &[
+            &[noted("With Shift, Windows' own", row("desktop.menu", "Right-click on the desktop opens Lumra's menu", Switch(true)))],
+            &[noted("It moves every second, so it uses a little more power", row("widgets.seconds", "Second hand on the clock widget", Switch(false)))],
+        ],
+    },
     Page {
         name: "Dock",
         sign: Sign::Dock,
         colour: [0.13, 0.13, 0.15],
         groups: &[
+            &[noted("Without it there is the Windows taskbar", row("dock.enabled", "Dock", Switch(true)))],
             &[
-                row("dock.size", "Size", slide(24.0, 96.0, 1.0, 40.0, ("Small", "Large"), plain)),
-                row("dock.magnify", "Magnification", slide(1.0, 2.2, 0.05, 1.5, ("Off", "Large"), growth)),
-                row("dock.gap", "Space to the edge", slide(0.0, 40.0, 1.0, 6.0, ("None", "Large"), plain)),
+                under("dock.enabled", row("dock.size", "Size", slide(24.0, 96.0, 1.0, 40.0, ("Small", "Large"), plain))),
+                under("dock.enabled", row("dock.magnify", "Magnification", slide(1.0, 2.2, 0.05, 1.5, ("Off", "Large"), growth))),
+                under("dock.enabled", row("dock.gap", "Space to the edge", slide(0.0, 40.0, 1.0, 6.0, ("None", "Large"), plain))),
             ],
             &[
-                row("dock.side", "Position on screen", Pick("bottom", &SIDES)),
-                row("dock.minimize", "Minimize windows using", Pick("genie", &[("genie", "Genie Effect"), ("scale", "Scale Effect")])),
-                row("dock.autohide", "Automatically hide and show the Dock", Switch(false)),
+                under("dock.enabled", row("dock.side", "Position on screen", Pick("bottom", &SIDES))),
+                under("dock.enabled", row("dock.minimize", "Minimize windows using", Pick("genie", &[("genie", "Genie Effect"), ("scale", "Scale Effect")]))),
+                under("dock.enabled", row("dock.autohide", "Automatically hide and show the Dock", Switch(false))),
                 Row { key: "dock.autohide_delay", label: "Wait before showing", note: "", kind: slide(0.0, 1000.0, 50.0, 100.0, ("At once", "1 second"), wait), needs: "dock.autohide" },
             ],
             &[
-                row("dock.icon_plates", "Same tile behind every icon", Switch(true)),
-                row("dock.hide_windows_taskbar", "Hide the Windows taskbar", Switch(true)),
+                under("dock.enabled", row("dock.icon_plates", "Same tile behind every icon", Switch(true))),
+                under("dock.enabled", row("dock.hide_windows_taskbar", "Hide the Windows taskbar", Switch(true))),
             ],
         ],
     },
@@ -165,12 +188,12 @@ static PAGES: [Page; 11] = [
         colour: [0.20, 0.60, 0.95],
         groups: &[
             &[
-                Row { key: "dock.apps", label: "Apps in the Dock", note: "Pin an app in Windows and it is here too", kind: Pick("taskbar", &[("taskbar", "Same as the taskbar"), ("own", "My own")]), needs: "" },
+                Row { key: "dock.apps", label: "Apps in the Dock", note: "Pin an app in Windows and it is here too", kind: Pick("taskbar", &[("taskbar", "Same as the taskbar"), ("own", "My own")]), needs: "dock.enabled" },
             ],
             &[
-                Row { key: "dock.attention", label: "Apps that want attention hop", note: "And keep an orange dot until you look at them", kind: Switch(true), needs: "" },
-                Row { key: "dock.questions", label: "Show waiting admin prompts", note: "A shield, until you answer", kind: Switch(true), needs: "" },
-                row("dock.background", "Grey dot for apps that run without a window", Switch(true)),
+                Row { key: "dock.attention", label: "Apps that want attention hop", note: "And keep an orange dot until you look at them", kind: Switch(true), needs: "dock.enabled" },
+                Row { key: "dock.questions", label: "Show waiting admin prompts", note: "A shield, until you answer", kind: Switch(true), needs: "dock.enabled" },
+                under("dock.enabled", row("dock.background", "Grey dot for apps that run without a window", Switch(true))),
             ],
         ],
     },
@@ -179,21 +202,25 @@ static PAGES: [Page; 11] = [
         sign: Sign::Control,
         colour: [0.45, 0.46, 0.50],
         groups: &[
+            &[noted("Without it, settings are in the menu of the Dock and the desktop", row("bar.enabled", "Menu bar", Switch(true)))],
             &[
-                row("bar.height", "Height", slide(22.0, 44.0, 1.0, 28.0, ("Low", "High"), plain)),
-                row("bar.text", "Text colour", Pick("auto", &[("auto", "Automatic"), ("white", "White"), ("black", "Black")])),
+                under("bar.enabled", row("bar.height", "Height", slide(22.0, 44.0, 1.0, 28.0, ("Low", "High"), plain))),
+                under("bar.enabled", row("bar.text", "Text colour", Pick("auto", &[("auto", "Automatic"), ("white", "White"), ("black", "Black")]))),
             ],
             &[
-                row("bar.clock_date", "Date", Pick("ddd MMM d", &[("ddd MMM d", "Sat Dec 26"), ("ddd d MMM", "Sat 26 Dec"), ("d MMM", "26 Dec"), ("dddd d MMMM", "Saturday 26 December")])),
-                row("bar.clock_time", "Time", Pick("h:mm tt", &[("h:mm tt", "9:41 PM"), ("h:mm", "9:41"), ("HH:mm", "21:41")])),
+                under("bar.enabled", row("bar.clock_date", "Date", Pick("ddd MMM d", &[("ddd MMM d", "Sat Dec 26"), ("ddd d MMM", "Sat 26 Dec"), ("d MMM", "26 Dec"), ("dddd d MMMM", "Saturday 26 December")]))),
+                under("bar.enabled", row("bar.clock_time", "Time", Pick("h:mm tt", &[("h:mm tt", "9:41 PM"), ("h:mm", "9:41"), ("HH:mm", "21:41")]))),
             ],
             &[
-                row("bar.show_battery_percent", "Battery percentage", Switch(true)),
-                row("bar.show_cpu", "Processor use", Switch(false)),
-                row("bar.show_ram", "Memory use", Switch(false)),
+                under("bar.enabled", row("bar.show_battery_percent", "Battery percentage", Switch(true))),
+                under("bar.enabled", row("bar.show_cpu", "Processor use", Switch(false))),
+                under("bar.enabled", row("bar.show_ram", "Memory use", Switch(false))),
             ],
             &[Row { key: "notifications.banners", label: "Notification banners as on a Mac", note: "Windows' own come back when this is off", kind: Switch(false), needs: "" }],
-            &[Row { key: "bar.tray", label: "Icons of other programs", note: "The ones in the Windows taskbar. New, not yet tried much", kind: Switch(false), needs: "" }],
+            &[
+                Row { key: "bar.tray", label: "Icons of other programs", note: "The ones in the Windows taskbar. New, not yet tried much", kind: Switch(false), needs: "bar.enabled" },
+                Row { key: "bar.tray_hide", label: "Keep behind the arrow", note: "None", kind: Programs, needs: "bar.tray" },
+            ],
         ],
     },
     Page {
@@ -207,6 +234,7 @@ static PAGES: [Page; 11] = [
             ],
             &[
                 Row { key: "island.music", label: "What is playing", note: "Click it for the player, move away to close it", kind: Switch(true), needs: "island.enabled" },
+                under("island.music", row("island.player", "Only from", Pick("", &[("", "Every app"), ("spotify", "Spotify"), ("chrome", "Chrome"), ("msedge", "Edge"), ("firefox", "Firefox"), ("brave", "Brave"), ("vlc", "VLC")]))),
                 Row { key: "island.volume", label: "Volume changes", note: "", kind: Switch(true), needs: "island.enabled" },
                 Row { key: "island.power", label: "Charger and low battery", note: "", kind: Switch(true), needs: "island.enabled" },
             ],
@@ -227,16 +255,19 @@ static PAGES: [Page; 11] = [
         sign: Sign::Search,
         colour: [0.45, 0.46, 0.50],
         groups: &[
+            &[row("search.enabled", "Search", Switch(true))],
             &[
-                row("search.hotkey", "Open search", Pick("alt+space", &[("alt+space", "Alt + Space"), ("ctrl+space", "Ctrl + Space"), ("ctrl+alt+space", "Ctrl + Alt + Space")])),
-                row("search.apps_hotkey", "Show all apps", Pick("alt+a", &[("alt+a", "Alt + A"), ("ctrl+alt+a", "Ctrl + Alt + A"), ("", "None")])),
+                under("search.enabled", row("search.hotkey", "Open search", Pick("alt+space", &[("alt+space", "Alt + Space"), ("ctrl+space", "Ctrl + Space"), ("ctrl+alt+space", "Ctrl + Alt + Space")]))),
+                under("search.enabled", row("search.apps_hotkey", "Show all apps", Pick("alt+a", &[("alt+a", "Alt + A"), ("ctrl+alt+a", "Ctrl + Alt + A"), ("", "None")]))),
             ],
             &[
-                Row { key: "search.files", label: "Find files", note: "By name, on all drives of this PC", kind: Switch(true), needs: "" },
-                Row { key: "search.web", label: "Ask the web", note: "Nothing is sent until you choose it", kind: Switch(true), needs: "" },
+                Row { key: "search.files", label: "Find files", note: "By name, on all drives of this PC", kind: Switch(true), needs: "search.enabled" },
+                Row { key: "search.skip", label: "Leave out these folders", note: "None", kind: Folders, needs: "search.files" },
+                Row { key: "search.web", label: "Ask the web", note: "Nothing is sent until you choose it", kind: Switch(true), needs: "search.enabled" },
+                under("search.web", row("search.web_address", "With", Pick("https://www.google.com/search?q=", &[("https://www.google.com/search?q=", "Google"), ("https://www.bing.com/search?q=", "Bing"), ("https://duckduckgo.com/?q=", "DuckDuckGo"), ("https://search.brave.com/search?q=", "Brave Search"), ("https://www.ecosia.org/search?q=", "Ecosia")]))),
             ],
             &[
-                Row { key: "search.clipboard", label: "Remember what I copied", note: "In memory only, for 8 hours. Not what password managers mark as private", kind: Switch(false), needs: "" },
+                Row { key: "search.clipboard", label: "Remember what I copied", note: "In memory only, for 8 hours. Not what password managers mark as private", kind: Switch(false), needs: "search.enabled" },
                 Row { key: "search.clipboard_hotkey", label: "Show what I copied", note: "", kind: Pick("alt+shift+v", &[("alt+shift+v", "Alt + Shift + V"), ("ctrl+alt+v", "Ctrl + Alt + V"), ("", "None")]), needs: "search.clipboard" },
             ],
         ],
@@ -249,7 +280,7 @@ static PAGES: [Page; 11] = [
             &[
                 Row { key: "switcher.enabled", label: "Alt + Tab switches apps as on a Mac", note: "Hold Alt to see them all", kind: Switch(true), needs: "" },
                 Row { key: "overview.enabled", label: "Windows + Tab shows all windows", note: "With your desktops at the top", kind: Switch(true), needs: "" },
-                row("search.windows_key", "The Windows key opens", Pick("apps", &[("apps", "All apps"), ("search", "Search"), ("start", "Windows' Start menu")])),
+                under("search.enabled", row("search.windows_key", "The Windows key opens", Pick("apps", &[("apps", "All apps"), ("search", "Search"), ("start", "Windows' Start menu")]))),
             ],
             &[Row { key: "switcher.fullscreen", label: "In full-screen apps and games too", note: "Anti-cheat programs may not like the keyboard hook it needs", kind: Switch(false), needs: "" }],
         ],
@@ -281,7 +312,8 @@ static PAGES: [Page; 11] = [
             &[
                 Row { key: "game.enabled", label: "Game mode", note: "The desktop keeps quiet while a game has the whole screen", kind: Switch(true), needs: "" },
                 Row { key: "game.when", label: "Turn it on for", note: "", kind: Pick("games", &[("games", "Games"), ("fullscreen", "Every full-screen app")]), needs: "game.enabled" },
-                Row { key: "game.ask", label: "Ask when it is not sure", note: "Once, after an app had the whole screen for a minute", kind: Switch(true), needs: "game.enabled" },
+                Row { key: "game.ask", label: "Ask when it is not sure", note: "Once, after an app had the whole screen", kind: Switch(true), needs: "game.enabled" },
+                under("game.ask", row("game.ask_after", "For at least", Pick("60", &[("15", "15 seconds"), ("60", "1 minute"), ("300", "5 minutes"), ("900", "15 minutes")]))),
             ],
             &[Row { key: "game.slow", label: "Slow these apps meanwhile", note: "None. They stay open, and are as before after the game", kind: Programs, needs: "game.enabled" }],
             &[
@@ -293,10 +325,12 @@ static PAGES: [Page; 11] = [
 ];
 
 const W: f32 = 690.0;
-const H: f32 = 570.0;
+const H: f32 = 680.0;
 const SIDE: f32 = 196.0;
 const M: f32 = 20.0;
 const TOP: f32 = 52.0;
+const LIST: f32 = TOP + 38.0;
+const MOST: usize = 14;
 const BETWEEN: f32 = 12.0;
 const TRACK: f32 = 224.0;
 const KNOB: f32 = 22.0;
@@ -306,6 +340,9 @@ enum Zone {
     Close,
     Mini,
     Page(usize),
+    Find,
+    Found(usize),
+    Reset,
     File,
     Look(usize),
     Row(usize),
@@ -387,9 +424,23 @@ fn number(v: f32) -> String {
     t.trim_end_matches('0').trim_end_matches('.').into()
 }
 
-/// A value as it stands in the file: text in quotes, numbers and switches without.
-fn written(v: &str) -> String {
-    if matches!(v, "true" | "false") || v.parse::<f32>().is_ok() { v.into() } else { format!("\"{v}\"") }
+fn changed(page: usize, c: &Cfg) -> sets::Values {
+    let usual = sets::usual();
+    let keys = PAGES[page].groups.iter().flat_map(|g| g.iter()).map(|r| r.key).filter(|k| !k.is_empty());
+    keys.map(|k| (k.to_string(), usual.s(k, ""))).filter(|(k, v)| !sets::same(&c.s(k, v), v)).collect()
+}
+
+fn find(words: &str) -> Vec<(usize, Option<usize>)> {
+    let words: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() {
+        return vec![];
+    }
+    let has = |text: &str| words.iter().all(|w| text.to_lowercase().contains(w));
+    let pages = (0..PAGES.len()).filter(|p| has(PAGES[*p].name)).map(|p| (p, None));
+    let rows = PAGES.iter().enumerate().flat_map(|(p, page)| page.groups.iter().flat_map(|g| g.iter()).enumerate().map(move |(i, r)| (p, i, r)));
+    let choices = |r: &Row| if let Pick(_, all) = &r.kind { all.iter().map(|a| a.1).collect::<Vec<_>>().join(" ") } else { String::new() };
+    let rows = rows.filter(|(p, _, r)| !r.label.is_empty() && has(&format!("{} {} {} {}", PAGES[*p].name, r.label, r.note, choices(r))) && !has(PAGES[*p].name)).map(|(p, i, _)| (p, Some(i)));
+    pages.chain(rows).take(MOST).collect()
 }
 
 /// Opens the window at one of its pages, or brings it to the front.
@@ -460,13 +511,26 @@ struct Settings {
     walls: RefCell<Vec<PathBuf>>, // read when that page is first shown
     wall: RefCell<PathBuf>,       // the one on the desktop
     first: Cell<usize>,           // the first line of pictures that can be seen
+    query: RefCell<Field>,
+    typing: Cell<bool>,
+    found: Cell<usize>,
+    before: RefCell<Option<sets::Values>>,
 }
 
 impl Settings {
     fn zones(&self) -> Vec<(Zone, D2D_RECT_F)> {
         let c = app().cfg();
         let mut v = vec![(Zone::Close, rect(13.0, 13.0, 31.0, 31.0)), (Zone::Mini, rect(33.0, 13.0, 51.0, 31.0))];
-        v.extend((0..PAGES.len()).map(|i| (Zone::Page(i), rect(10.0, TOP + 34.0 * i as f32, SIDE - 10.0, TOP + 32.0 + 34.0 * i as f32))));
+        v.push((Zone::Find, rect(10.0, TOP - 4.0, SIDE - 10.0, TOP + 26.0)));
+        let line = |i: usize| rect(10.0, LIST + 34.0 * i as f32, SIDE - 10.0, LIST + 32.0 + 34.0 * i as f32);
+        if self.query.borrow().is_empty() {
+            v.extend((0..PAGES.len()).map(|i| (Zone::Page(i), line(i))));
+        } else {
+            v.extend((0..find(&self.query.borrow().text()).len()).map(|i| (Zone::Found(i), line(i))));
+        }
+        if !changed(self.page.get(), &c).is_empty() {
+            v.push((Zone::Reset, rect(W - M - 124.0, 12.0, W - M, 38.0)));
+        }
         for (i, (row, r)) in rows(self.page.get()).0.iter().enumerate() {
             if matches!(row.kind, Looks) {
                 v.extend((0..3).map(|n| (Zone::Look(n), look(r, n))));
@@ -500,8 +564,11 @@ impl Settings {
     }
 
     fn save(&self, key: &str, v: &str) {
-        let (section, name) = key.split_once('.').expect("every key has a section");
-        let _ = cfg::set(section, name, &written(v));
+        self.save_all(&[(key.into(), v.into())]);
+    }
+
+    fn save_all(&self, v: &[(String, String)]) {
+        let _ = cfg::set_all(v);
         self.read();
         tell("");
     }
@@ -538,6 +605,32 @@ impl Settings {
         if let Some((i, v)) = self.tried.take() {
             self.save(self.row(i).0.key, &number(v));
         }
+    }
+
+    fn search(&self, change: impl FnOnce(&mut Field) -> Did) {
+        let did = change(&mut self.query.borrow_mut());
+        if did == Did::Changed {
+            self.found.set(0);
+            self.focus.set(None);
+        }
+        if did != Did::Nothing {
+            let _ = self.render();
+        }
+    }
+
+    fn leave_search(&self) {
+        self.typing.set(false);
+        *self.query.borrow_mut() = Field::default();
+        self.found.set(0);
+        let _ = self.render();
+    }
+
+    fn go_to(&self, n: usize) {
+        let Some(&(page, row)) = find(&self.query.borrow().text()).get(n) else { return };
+        self.leave_search();
+        self.turn(page);
+        self.focus.set(row.map(|i| if matches!(self.row(i).0.kind, Looks) { Zone::Look(0) } else { Zone::Row(i) }));
+        let _ = self.render();
     }
 
     fn turn(&self, page: usize) {
@@ -590,12 +683,92 @@ impl Settings {
         let _ = app().menu().show(at, all.iter().map(one).collect());
     }
 
+    fn folders(self: &Rc<Self>, key: &'static str, at: At) {
+        let names: Vec<String> = app().cfg().s(key, "").split(',').map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect();
+        let mut items: Vec<Item> = (0..names.len())
+            .map(|i| {
+                let (me, mut rest) = (self.clone(), names.clone());
+                let name = rest.remove(i);
+                Item::new(&name, move || me.save(key, &rest.join(", "))).check(true)
+            })
+            .collect();
+        if !items.is_empty() {
+            items.push(Item::line());
+        }
+        let me = self.clone();
+        items.push(Item::new("Add Folder...", move || {
+            let picked = crate::stack::pick(Some(me.frame.hwnd), w!("Choose a folder that search leaves out"));
+            let name = picked.ok().and_then(|p| Some(p.file_name()?.to_string_lossy().to_string()));
+            if let Some(name) = name.filter(|n| !n.contains(',') && !names.iter().any(|o| o.eq_ignore_ascii_case(n))) {
+                me.save(key, &names.iter().chain([&name]).cloned().collect::<Vec<_>>().join(", "));
+            }
+        }));
+        let _ = app().menu().show(at, items);
+    }
+
+    fn ready_looks(self: &Rc<Self>, at: At) {
+        let c = app().cfg();
+        let now = sets::now(&c);
+        let item = |name: &str, v: sets::Values| {
+            let me = self.clone();
+            Item::new(name, move || {
+                let c = app().cfg();
+                if sets::now(&c).is_none() {
+                    *me.before.borrow_mut() = Some(sets::current(&c));
+                }
+                me.save_all(&v);
+            })
+        };
+        let mut items: Vec<Item> = sets::LOOKS.iter().enumerate().map(|(i, l)| item(l.0, sets::values(l)).check(now == Some(i))).collect();
+        if let (Some(v), Some(_)) = (self.before.borrow().clone(), now) {
+            items.extend([Item::line(), item("My Own, as Before", v)]);
+        }
+        let _ = app().menu().show(at, items);
+    }
+
+    fn file_menu(self: &Rc<Self>, at: At) {
+        let (out, back) = (self.clone(), self.clone());
+        let items = vec![
+            Item::new("Open in Notepad", open_file),
+            Item::line(),
+            Item::new("Save a Copy...", move || {
+                if let Some(Err(e)) = sets::save_to(out.frame.hwnd).map(|p| std::fs::write(p, sets::whole(&app().cfg()))) {
+                    out.say(&format!("The copy could not be saved.\n\n{e}"));
+                }
+            }),
+            Item::new("Use a Saved Copy...", move || {
+                let Some(p) = sets::open_from(back.frame.hwnd) else { return };
+                match sets::read(&p) {
+                    v if v.is_empty() => back.say("There are no settings of Lumra in this file."),
+                    v => back.save_all(&v),
+                }
+            }),
+        ];
+        let _ = app().menu().show(at, items);
+    }
+
+    fn say(&self, what: &str) {
+        unsafe { MessageBoxW(Some(self.frame.hwnd), &HSTRING::from(what), w!("Desktop Settings"), MB_OK) };
+    }
+
     fn run(self: &Rc<Self>, z: Zone) {
+        let (s, corner) = (app().scale, self.frame.corner());
+        let below = |x: f32, y: f32| At::Below(corner.0 + (x * s) as i32, corner.1 + (y * s) as i32);
         match z {
+            Zone::Find => {
+                self.typing.set(true);
+                let _ = self.render();
+            }
+            Zone::Found(n) => self.go_to(n),
+            Zone::Reset => {
+                let (me, page) = (self.clone(), self.page.get());
+                let sure = Item::new(&format!("Set {} back to the usual", PAGES[page].name), move || me.save_all(&changed(page, &app().cfg())));
+                let _ = app().menu().show(below(W - M - 210.0, 40.0), vec![sure]);
+            }
             Zone::Close => unsafe { PostQuitMessage(0) },
             Zone::Mini => own::minimise(&**self),
             Zone::Page(i) => self.turn(i),
-            Zone::File => open_file(),
+            Zone::File => self.file_menu(At::RightOf(corner.0 + (SIDE * s) as i32, corner.1 + ((H - 46.0) * s) as i32)),
             Zone::Look(i) => self.save("look.theme", LOOKS[i].0),
             Zone::Add => {
                 if let Some(p) = walls::ask(self.frame.hwnd) {
@@ -630,13 +803,14 @@ impl Settings {
                         if !all.iter().any(|a| a.0 == now) {
                             list.push(Item::new(&now, || ()).check(true)); // written by hand
                         }
-                        let (s, p) = (app().scale, self.frame.corner());
-                        let _ = app().menu().show(At::Below(p.0 + ((r.right - 196.0) * s) as i32, p.1 + ((r.bottom - 6.0) * s) as i32), list);
+                        let _ = app().menu().show(below(r.right - 196.0, r.bottom - 6.0), list);
                     }
                     Programs => {
                         let chosen = game::names(&app().cfg().s(row.key, ""));
-                        self.programs(row.key, game::choices(&chosen), At::Below(self.frame.corner().0 + ((r.right - 236.0) * app().scale) as i32, self.frame.corner().1 + ((r.bottom - 6.0) * app().scale) as i32));
+                        self.programs(row.key, game::choices(&chosen), below(r.right - 236.0, r.bottom - 6.0));
                     }
+                    Folders => self.folders(row.key, below(r.right - 236.0, r.bottom - 6.0)),
+                    Ready => self.ready_looks(below(r.right - 196.0, r.bottom - 6.0)),
                     _ => {}
                 }
             }
@@ -647,6 +821,16 @@ impl Settings {
         let down = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
         match (k, self.focus.get()) {
             (VK_W, _) if down(VK_CONTROL) => unsafe { PostQuitMessage(0) },
+            (VK_F, _) if down(VK_CONTROL) => self.run(Zone::Find),
+            (VK_ESCAPE, _) if self.typing.get() => self.leave_search(),
+            (VK_RETURN, _) if self.typing.get() => self.go_to(self.found.get()),
+            (VK_UP | VK_DOWN, _) if self.typing.get() => {
+                let last = find(&self.query.borrow().text()).len().saturating_sub(1);
+                self.found.set(if k == VK_UP { self.found.get().saturating_sub(1) } else { (self.found.get() + 1).min(last) });
+                let _ = self.render();
+            }
+            (VK_LEFT | VK_RIGHT | VK_HOME | VK_END | VK_BACK | VK_DELETE | VK_A, _) if self.typing.get() => self.search(|f| f.key(k, down(VK_CONTROL), down(VK_SHIFT))),
+            (VK_SPACE, _) if self.typing.get() => return false,
             (VK_LEFT | VK_RIGHT, Some(Zone::Row(i))) if matches!(self.row(i).0.kind, Slide(_)) => {
                 let (row, _) = self.row(i);
                 if let Slide(s) = &row.kind {
@@ -661,7 +845,7 @@ impl Settings {
             (VK_UP, None | Some(Zone::Page(_))) => self.turn(self.page.get().wrapping_sub(1)),
             (VK_DOWN, None | Some(Zone::Page(_))) => self.turn(self.page.get() + 1),
             (VK_TAB | VK_UP | VK_DOWN, _) => {
-                let v: Vec<Zone> = self.zones().into_iter().map(|z| z.0).filter(|z| matches!(z, Zone::Row(_) | Zone::Look(_) | Zone::Add | Zone::Shot(_) | Zone::File)).collect();
+                let v: Vec<Zone> = self.zones().into_iter().map(|z| z.0).filter(|z| matches!(z, Zone::Row(_) | Zone::Look(_) | Zone::Add | Zone::Shot(_) | Zone::Reset | Zone::File)).collect();
                 let back = k == VK_UP || k == VK_TAB && down(VK_SHIFT);
                 let i = v.iter().position(|z| Some(*z) == self.focus.get());
                 let i = match i {
@@ -710,6 +894,10 @@ impl Settings {
             rt.FillRectangle(&big(rect(SIDE - 0.4, 0.0, SIDE + 0.4, H)), &line);
             panel_edge(rt, W * s, H * s, CORNER * s, light)?;
             own::lights(rt, s, light, self.frame.active.get(), matches!(self.hover.get(), Some(Zone::Close | Zone::Mini)), false)?;
+            let results = find(&self.query.borrow().text());
+            if results.is_empty() && !self.query.borrow().is_empty() {
+                text(rt, &name, "Nothing found", big(rect(20.0, LIST, SIDE - 10.0, LIST + 32.0)), &soft, Align::Left);
+            }
             // the list of pages
             for (z, r) in &zones {
                 match z {
@@ -727,6 +915,39 @@ impl Settings {
                         rt.DrawRoundedRectangle(&round(rect(t.left + 0.4, t.top + 0.4, t.right - 0.4, t.bottom - 0.4), 5.2), &brush(rt, rgba(1.0, 1.0, 1.0, 0.22))?, 0.8 * s, None);
                         sign(rt, p.sign, big(t), 13.0 * s, &white)?;
                         text(rt, &name, p.name, big(rect(r.left + 37.0, r.top, r.right - 6.0, r.bottom)), if here && self.frame.active.get() { &select_ink } else { &ink }, Align::Left);
+                    }
+                    Zone::Find => {
+                        let (q, on) = (self.query.borrow(), self.typing.get());
+                        rt.FillRoundedRectangle(&round(*r, 8.0), &warm);
+                        rt.DrawRoundedRectangle(&round(rect(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 7.5), if on { &accent } else { &line }, if on { 1.6 } else { 0.8 } * s, None);
+                        sign(rt, Sign::Search, big(rect(r.left + 6.0, r.top, r.left + 26.0, r.bottom)), 12.0 * s, &soft)?;
+                        let area = rect(r.left + 30.0, r.top, r.right - 8.0, r.bottom);
+                        if q.is_empty() {
+                            text(rt, &name, "Search", big(area), &soft, Align::Left);
+                        }
+                        folder::Look { g: &a.gfx, rt, s, light, active: true, solid: true, now: 0 }.field(&name, &q, area, on)?;
+                    }
+                    Zone::Found(n) => {
+                        let Some(&(p, i)) = results.get(*n) else { continue };
+                        let here = self.found.get() == *n;
+                        if here || hot(*z) {
+                            rt.FillRoundedRectangle(&round(*r, 9.0), if here { &select } else { &warm });
+                        }
+                        let (ink, soft) = if here { (&select_ink, &select_ink) } else { (&ink, &soft) };
+                        let (up, down) = (big(rect(r.left + 10.0, r.top + 1.0, r.right - 6.0, r.top + 18.0)), big(rect(r.left + 10.0, r.top + 16.0, r.right - 6.0, r.bottom - 1.0)));
+                        match i.map(|i| rows(p).0[i].0.label) {
+                            Some(label) => {
+                                text(rt, &font(12.0, 400)?, label, up, ink, Align::Left);
+                                text(rt, &font(10.0, 400)?, PAGES[p].name, down, soft, Align::Left);
+                            }
+                            None => text(rt, &name, PAGES[p].name, big(rect(r.left + 10.0, r.top, r.right - 6.0, r.bottom)), ink, Align::Left),
+                        }
+                    }
+                    Zone::Reset => {
+                        if hot(*z) {
+                            rt.FillRoundedRectangle(&round(*r, 8.0), &warm);
+                        }
+                        text(rt, &font(12.0, 400)?, "Reset This Page", big(*r), &soft, Align::Center);
                     }
                     Zone::File => {
                         if hot(*z) {
@@ -837,12 +1058,18 @@ impl Settings {
                         text(rt, &small, q.ends.0, big(rect(x0, ty + 10.0, end, ty + 28.0)), soft, Align::Left);
                         text(rt, &small, q.ends.1, big(rect(x0, ty + 10.0, end, ty + 28.0)), soft, Align::Right);
                     }
-                    Pick(..) | Programs => {
+                    Pick(..) | Programs | Folders | Ready => {
                         let now = c.s(row.key, if let Pick(usual, _) = &row.kind { usual } else { "" });
                         let count = game::names(&now).len();
+                        let folders: Vec<&str> = now.split(',').map(str::trim).filter(|n| !n.is_empty()).collect();
                         let shown = match &row.kind {
                             Pick(_, all) => all.iter().find(|p| p.0 == now).map_or(now.clone(), |p| p.1.into()),
-                            _ if count > 0 => {
+                            Ready => sets::now(&c).map_or("My own", |i| sets::LOOKS[i].0).into(),
+                            Folders if !folders.is_empty() => {
+                                under = folders.join(", ");
+                                format!("{} folder{}", folders.len(), if folders.len() == 1 { "" } else { "s" })
+                            }
+                            Programs if count > 0 => {
                                 under = game::names(&now).iter().map(|n| n.trim_end_matches(".exe")).collect::<Vec<_>>().join(", ");
                                 format!("{count} app{}", if count == 1 { "" } else { "s" })
                             }
@@ -881,7 +1108,8 @@ impl Settings {
                     Switch(u) => format!("{}={}", list[i].0.key, c.b(list[i].0.key, *u)),
                     Slide(q) => format!("{}={}", list[i].0.key, number(self.number(i, list[i].0, q))),
                     Pick(u, _) => format!("{}={}", list[i].0.key, c.s(list[i].0.key, u)),
-                    Programs => format!("{}={}", list[i].0.key, c.s(list[i].0.key, "")),
+                    Programs | Folders => format!("{}={}", list[i].0.key, c.s(list[i].0.key, "")),
+                    Ready => format!("ready={}", sets::now(&c).map_or("", |i| sets::LOOKS[i].0)),
                     _ => String::new(),
                 },
                 Zone::Shot(n) => {
@@ -890,6 +1118,7 @@ impl Settings {
                 }
                 Zone::Look(n) => format!("look={}", LOOKS[n].0),
                 Zone::Page(n) => format!("page={}", PAGES[n].name),
+                Zone::Found(n) => format!("found={:?}", find(&self.query.borrow().text()).get(n).map(|(p, i)| (PAGES[*p].name, i.map_or("", |i| rows(*p).0[i].0.label)))),
                 z => format!("{z:?}"),
             };
             let at = |v: f32| (v * s) as i32;
@@ -987,9 +1216,20 @@ impl Win for Shell {
                         let _ = me.render();
                     }
                 }
+                WM_CHAR => {
+                    if me.typing.get() || w.0 > 32 {
+                        me.search(|f| if f.typed(w.0 as u16) { Did::Changed } else { Did::Nothing });
+                        if !me.query.borrow().is_empty() && !me.typing.replace(true) {
+                            let _ = me.render();
+                        }
+                    }
+                }
                 WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                     let (x, y) = spot(l);
                     let z = me.zone_at(x, y);
+                    if z != Some(Zone::Find) && me.query.borrow().is_empty() && me.typing.replace(false) {
+                        let _ = me.render();
+                    }
                     me.pressed.set(z);
                     if let Some(Zone::Row(i)) = z {
                         let (row, r) = me.row(i);
@@ -1052,6 +1292,10 @@ pub fn run(page: usize) -> Result<()> {
         walls: Default::default(),
         wall: Default::default(),
         first: Default::default(),
+        query: Default::default(),
+        typing: Default::default(),
+        found: Default::default(),
+        before: Default::default(),
     });
     me.find_walls();
     me.show()?;
@@ -1066,7 +1310,7 @@ mod tests {
     use super::*;
 
     fn all() -> impl Iterator<Item = &'static Row> {
-        PAGES.iter().flat_map(|p| p.groups).flat_map(|g| g.iter()).filter(|r| !matches!(r.kind, Wall | Grid))
+        PAGES.iter().flat_map(|p| p.groups).flat_map(|g| g.iter()).filter(|r| !matches!(r.kind, Wall | Grid | Ready))
     }
 
     #[test]
@@ -1092,8 +1336,8 @@ mod tests {
                     assert!(v.iter().any(|p| p.0 == *u), "{}", r.key);
                 }
                 Looks => assert!(LOOKS.iter().any(|l| l.0 == c.s(r.key, ""))),
-                Programs => assert_eq!(c.s(r.key, "missing"), "", "nothing is slowed before it was chosen"),
-                Wall | Grid => {}
+                Programs | Folders => assert_eq!(c.s(r.key, "missing"), "", "nothing is chosen before someone does it"),
+                Wall | Grid | Ready => {}
             }
         }
         let mut keys: Vec<_> = all().map(|r| r.key).collect();
@@ -1101,6 +1345,38 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), all().count(), "no setting is there twice");
         assert!(all().filter(|r| !r.needs.is_empty()).all(|r| all().any(|o| o.key == r.needs && matches!(o.kind, Switch(_)))));
+    }
+
+    #[test]
+    fn search_finds_settings_by_any_of_their_words() {
+        let names = |q: &str| find(q).into_iter().map(|(p, i)| i.map_or(PAGES[p].name, |i| rows(p).0[i].0.label)).collect::<Vec<_>>();
+        assert!(find("").is_empty() && find("  ").is_empty() && find("xyzzy").is_empty());
+        assert_eq!(names("duck")[..], ["With"]);
+        assert_eq!(names("ADMIN prompt")[..], ["Show waiting admin prompts"]);
+        assert_eq!(names("island")[0], "Island");
+        assert!(names("taskbar").contains(&"Hide the Windows taskbar") && names("blur")[..] == ["Blur"]);
+        assert!(find("e").len() <= MOST && LIST + 34.0 * MOST.max(PAGES.len()) as f32 <= H - 42.0);
+    }
+
+    #[test]
+    fn a_page_goes_back_to_the_usual() {
+        let mut c = Cfg::parse("[dock]\nsize = 40.0\n");
+        assert!((0..PAGES.len()).all(|p| changed(p, &c).is_empty()), "nothing to reset in a new file");
+        c.put("dock.size", "64");
+        c.put("dock.autohide", "true");
+        c.put("bar.height", "40");
+        assert_eq!(changed(DOCK, &c), [("dock.size".to_string(), "40".to_string()), ("dock.autohide".to_string(), "false".to_string())]);
+        changed(DOCK, &c).iter().for_each(|(k, v)| c.put(k, v));
+        assert!(changed(DOCK, &c).is_empty() && !changed(BAR, &c).is_empty());
+    }
+
+    #[test]
+    fn every_option_can_be_changed_here() {
+        let elsewhere = ["widgets.cards"];
+        let c = Cfg::parse(cfg::DEFAULT);
+        let mut missing: Vec<_> = c.all().map(|(k, _)| k).filter(|k| !elsewhere.contains(k) && !all().any(|r| r.key == *k)).collect();
+        missing.sort();
+        assert!(missing.is_empty(), "no switch for {missing:?}");
     }
 
     #[test]
@@ -1136,6 +1412,7 @@ mod tests {
     #[test]
     fn values_are_written_as_the_file_has_them() {
         assert_eq!((number(40.0), number(1.5), number(0.35), number(0.0)), ("40".into(), "1.5".into(), "0.35".into(), "0".into()));
+        let written = cfg::written;
         assert_eq!((written("true"), written("60"), written("alt+space"), written("")), ("true".into(), "60".into(), "\"alt+space\"".into(), "\"\"".into()));
         assert_eq!((share(0.0), share(0.35), growth(1.0), growth(1.5), wait(0.0), wait(100.0)), ("Clear".into(), "35%".into(), "Off".into(), "150%".into(), "At once".into(), "0.10 seconds".into()));
     }

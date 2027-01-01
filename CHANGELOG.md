@@ -4,6 +4,10 @@ The version is in `Cargo.toml` and `signin/Cargo.toml`, and a release has the ta
 
 ## Unreleased
 
+- Every option has a switch in Desktop Settings now, also the menu bar, the Dock and search themselves. There is a search box at the top, and Reset This Page at the top right of a page that was changed.
+- Ready-made looks under Appearance: Usual, Clear, Frosted, Dark and Compact. My Own, as Before brings your own look back while the window is open.
+- Settings File... at the bottom saves a copy of all settings, or takes them from one, for example for another PC.
+- A click on a Dock icon that wants attention opens the window that asks, also when the app has several.
 - Menus, lists and buttons are neutral instead of blue. Desktop Settings > Appearance > Accent colour has blue and six more.
 - The Dock, menus and panels are made of liquid glass: it bends what lies behind it at the edges, and light runs along the rim. Desktop Settings > Glass has Liquid, Frosted and Solid, and sliders for the bending, the blur, the light and the tint. On battery the glass is frosted, unless you switch that off.
 - A right-click on the empty desktop, the top bar or any Dock icon leads to the settings.

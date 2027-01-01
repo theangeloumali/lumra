@@ -16,6 +16,12 @@ pub struct Hue {
     pub switch: D2D1_COLOR_F,
 }
 
+impl Hue {
+    pub fn marked(&self, light: bool) -> D2D1_COLOR_F {
+        if self.select.a < 1.0 { faded(self.select, 0.30) } else { faded(self.accent, if light { 0.28 } else { 0.55 }) }
+    }
+}
+
 pub fn now(light: bool) -> Hue {
     if app::ready() { of(&app::app().cfg().s("look.accent", "neutral"), light) } else { of("neutral", light) }
 }

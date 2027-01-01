@@ -556,23 +556,24 @@ impl Look<'_> {
     }
 
     /// A line of text that can be edited. `r` is what the text may take.
-    fn field(&self, f: &IDWriteTextFormat, t: &Field, r: D2D_RECT_F, focus: bool) -> Result<()> {
-        let (ink, r) = (self.tone(1.0)?, self.big(r));
+    pub fn field(&self, f: &IDWriteTextFormat, t: &Field, r: D2D_RECT_F, focus: bool) -> Result<()> {
+        let r = self.big(r);
+        let (rt, s, light) = (self.rt, self.s, self.light);
         let wide = |i: usize| text_width(self.g, f, &t.until(i));
-        let off = shift(wide(t.caret())?, wide(t.len())?, r.right - r.left);
+        let left = r.left - shift(wide(t.caret())?, wide(t.len())?, r.right - r.left);
         let (a, b) = t.marked();
-        let (y, e) = ((r.top + r.bottom) / 2.0, 8.0 * self.s);
+        let (y, e) = ((r.top + r.bottom) / 2.0, 8.0 * s);
         unsafe {
-            self.rt.PushAxisAlignedClip(&rect(r.left - 1.0, r.top, r.right + 2.0 * self.s, r.bottom), D2D1_ANTIALIAS_MODE_ALIASED);
+            rt.PushAxisAlignedClip(&rect(r.left - 1.0, r.top, r.right + 2.0 * s, r.bottom), D2D1_ANTIALIAS_MODE_ALIASED);
             if focus && a != b {
-                self.rt.FillRectangle(&rect(r.left - off + wide(a)?, y - e, r.left - off + wide(b)?, y + e), &self.accent(if self.light { 0.28 } else { 0.55 })?);
+                rt.FillRectangle(&rect(left + wide(a)?, y - e, left + wide(b)?, y + e), &brush(rt, crate::hue::now(light).marked(light))?);
             }
-            text(self.rt, f, &t.text(), rect(r.left - off, r.top, r.left + 4000.0, r.bottom), &ink, Align::Left);
+            text(rt, f, &t.text(), rect(left, r.top, r.left + 4000.0, r.bottom), &self.tone(1.0)?, Align::Left);
             if focus && a == b {
-                let x = (r.left - off + wide(t.caret())?).round();
-                self.rt.FillRectangle(&rect(x, y - e, x + (1.2 * self.s).max(1.0), y + e), &self.accent(1.0)?);
+                let x = (left + wide(t.caret())?).round();
+                rt.FillRectangle(&rect(x, y - e, x + (1.2 * s).max(1.0), y + e), &self.accent(1.0)?);
             }
-            self.rt.PopAxisAlignedClip();
+            rt.PopAxisAlignedClip();
         }
         Ok(())
     }

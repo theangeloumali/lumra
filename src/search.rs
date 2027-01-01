@@ -1,7 +1,9 @@
 //! The search window: a dark glass pill that grows into a result list, or a grid of all apps.
 use crate::{
     app::{App, app},
-    apps, clips, dates,
+    apps,
+    cfg::Cfg,
+    clips, dates,
     disk::{self, Job},
     find,
     gfx::*,
@@ -48,6 +50,10 @@ struct Hit {
     icon: String,  // app or file icon
     glyph: &'static str, // or a symbol
     act: Do,
+}
+
+fn web_address(c: &Cfg) -> String {
+    Some(c.s("search.web_address", "")).filter(|a| crate::sets::is_web(a)).unwrap_or_else(|| "https://www.google.com/search?q=".into())
 }
 
 pub struct Search {
@@ -232,7 +238,7 @@ impl Search {
             let room = 10 - hits.len();
             hits.extend(self.files.borrow().iter().take(room).cloned());
             if c.b("search.web", true) {
-                let url = c.s("search.web_address", "https://www.google.com/search?q=") + &find::encode(q.trim());
+                let url = web_address(&c) + &find::encode(q.trim());
                 let ask = find::is_question(&q);
                 let title = format!("{} \"{}\"", if ask { "Ask the web" } else { "Search the web for" }, q.trim());
                 let web = Hit { title, detail: String::new(), icon: String::new(), glyph: "\u{E774}", act: Do::Open(url) };

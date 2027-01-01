@@ -171,17 +171,22 @@ pub fn ask() {
 
 /// The side of that other copy.
 pub fn choose() -> Result<()> {
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
+    add(&pick(None, w!("Choose a folder for the dock"))?);
+    Ok(())
+}
+
+pub fn pick(owner: Option<HWND>, title: PCWSTR) -> Result<PathBuf> {
     unsafe {
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
         let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
         d.SetOptions(d.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
-        d.SetTitle(w!("Choose a folder for the dock"))?;
-        d.Show(None)?; // an error is Cancel
+        d.SetTitle(title)?;
+        d.Show(owner)?;
         let p = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
-        add(Path::new(&p.to_hstring().to_os_string()));
+        let path = PathBuf::from(p.to_hstring().to_os_string());
         CoTaskMemFree(Some(p.0.cast()));
+        Ok(path)
     }
-    Ok(())
 }
 
 /// Draws the icon of a folder for the dock.

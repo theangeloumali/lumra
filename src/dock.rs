@@ -1364,12 +1364,12 @@ impl Dock {
             }
         }
         let front = app().active.get();
-        match wins.iter().position(|w| *w == front) {
+        let next = next_window(&wins, front, |h| self.calls.borrow().0.contains_key(&(h.0 as isize)));
+        match next {
             _ if id == APPS => crate::show_apps(),
             _ if id == BIN => apps::open("shell:RecycleBinFolder"),
-            Some(_) if wins.len() == 1 => if unsafe { IsIconic(front) }.as_bool() { apps::activate(front) } else { apps::minimise(front) },
-            Some(_) => apps::activate(wins[wins.len() - 1]), // go through the app's windows one by one
-            None if !wins.is_empty() => apps::activate(wins[0]),
+            Some(h) if wins.len() == 1 && h == front => if unsafe { IsIconic(front) }.as_bool() { apps::activate(front) } else { apps::minimise(front) },
+            Some(h) => apps::activate(h),
             None => {
                 apps::open(&id);
             }
@@ -1503,8 +1503,16 @@ fn dot(t: &Tile, active: HWND, asks: bool, behind: bool) -> Option<Dot> {
     }
 }
 
+fn next_window(wins: &[HWND], front: HWND, asks: impl Fn(HWND) -> bool) -> Option<HWND> {
+    if let Some(h) = wins.iter().find(|h| asks(**h)) {
+        return Some(*h);
+    }
+    if wins.contains(&front) { wins.last().copied() } else { wins.first().copied() }
+}
+
 fn in_front() -> HWND {
-    unsafe { GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) }
+    let h = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) };
+    if unsafe { IsIconic(h) }.as_bool() { HWND::default() } else { h }
 }
 
 #[derive(Default)]
@@ -1765,6 +1773,18 @@ impl Win for Dock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_click_opens_the_window_that_asks() {
+        let w = [1, 2, 3].map(|n| HWND(n as *mut _));
+        let other = HWND(9 as *mut _);
+        let nobody = |_: HWND| false;
+        assert_eq!(next_window(&w, other, nobody), Some(w[0]));
+        assert_eq!(next_window(&w, w[0], nobody), Some(w[2]), "one by one");
+        assert_eq!(next_window(&w, other, |h| h == w[1]), Some(w[1]));
+        assert_eq!(next_window(&w, w[0], |h| h == w[1]), Some(w[1]));
+        assert_eq!(next_window(&[], other, nobody), None);
+    }
 
     fn tile(id: &str, wins: &[isize]) -> Tile {
         Tile { entry: Entry { name: id.into(), id: id.into(), target: String::new() }, pinned: false, wins: wins.iter().map(|&w| HWND(w as *mut _)).collect() }

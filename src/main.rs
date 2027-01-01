@@ -57,6 +57,7 @@ mod quiz;
 mod radio;
 mod reader;
 mod search;
+mod sets;
 mod settings;
 mod sheets;
 mod side;
@@ -230,11 +231,19 @@ fn relayout() {
     widgets::layout();
 }
 
+fn parts_fit(c: &cfg::Cfg, made: [bool; 3]) -> bool {
+    ["bar.enabled", "dock.enabled", "search.enabled"].map(|k| c.b(k, true)) == made
+}
+
 /// Reads the settings file again and rebuilds everything that depends on it.
 pub fn apply_settings() {
     let Ok(cfg) = cfg::Cfg::read() else { return };
-    *app().cfg.borrow_mut() = Rc::new(cfg);
-    app().gfx.use_font(&app().cfg().s("look.font", "Inter"));
+    let a = app();
+    if !parts_fit(&cfg, [a.bar.get().is_some(), a.dock.get().is_some(), a.search.get().is_some()]) {
+        return restart();
+    }
+    *a.cfg.borrow_mut() = Rc::new(cfg);
+    a.gfx.use_font(&app().cfg().s("look.font", "Inter"));
     clips::apply(app().main);
     bind_hotkeys(app().main);
     switcher::apply();
@@ -750,5 +759,14 @@ fn main() -> Result<()> {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-
+    #[test]
+    fn lumra_starts_again_only_when_a_part_comes_or_goes() {
+        let c = |t: &str| cfg::Cfg::parse(t);
+        assert!(parts_fit(&c(""), [true; 3]) && parts_fit(&c("[dock]\nenabled = false\nsize = 50"), [true, false, true]));
+        assert!(!parts_fit(&c("[dock]\nenabled = false"), [true; 3]) && !parts_fit(&c("[bar]\nenabled = true"), [false, true, true]) && !parts_fit(&c("[search]\nenabled = false"), [true; 3]));
+    }
+}

@@ -77,6 +77,19 @@ fn whole(utf16: &[u16]) -> std::io::Result<String> {
     String::from_utf16(utf16).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
+pub fn written(v: &str) -> String {
+    if matches!(v, "true" | "false") || v.parse::<f32>().is_ok() { v.into() } else { format!("\"{v}\"") }
+}
+
+pub fn with_all(text: &str, values: &[(String, String)]) -> String {
+    values.iter().filter_map(|(k, v)| Some((k.split_once('.')?, v))).fold(text.into(), |t, ((section, key), v)| with(&t, section, key, &written(v)))
+}
+
+pub fn set_all(values: &[(String, String)]) -> std::io::Result<()> {
+    let text = saved_text()?.unwrap_or_else(|| DEFAULT.into());
+    fs::write(file(), with_all(&text, values))
+}
+
 /// Changes one setting in the user's file. Everything else, comments included, stays as it is.
 pub fn set(section: &str, key: &str, value: &str) -> std::io::Result<()> {
     let text = saved_text()?.unwrap_or_else(|| DEFAULT.into());
@@ -150,6 +163,10 @@ impl Cfg {
             return !same;
         }
         false
+    }
+
+    pub fn all(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.map.iter().map(|(k, v)| (k.as_str(), v.as_str()))
     }
 
     /// Changes a value only here, not in the file.
