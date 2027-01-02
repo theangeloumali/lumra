@@ -704,7 +704,7 @@ fn run() -> Result<i32> {
                 let skip = a.cfg().s("search.skip", "");
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_secs(20));
-                    disk::refresh(&skip, drop);
+                    disk::refresh(&skip, disk::Effort::Calm, drop);
                 });
             }
         }

@@ -4,6 +4,12 @@ The version is in `Cargo.toml` and `signin/Cargo.toml`, and a release has the ta
 
 ## Unreleased
 
+- Everything of 0.2.3 and 0.2.4 below is in it.
+- Updates come from this project, not from the one it was forked from. An update from there would have taken everything in this list away.
+- Moving the mouse along the Dock takes a third less processor time. Only the icons that change are drawn, not all of them.
+- Liquid glass looks only at the strip behind it, which takes a fifth less work while a window moves there, and it is ready 0.2 seconds sooner after the start.
+- While a full-screen app hides the glass, its graphics memory is given back after 10 seconds, about half of what Lumra uses. When the app closes, the glass is frosted for a moment until the liquid one is ready.
+- A drive without a change journal is no longer read completely after every start. One with a million files kept a processor core busy for about 20 seconds. The lists of the other drives are brought up to date in the background, so other programs come first, and opening the search brings that back to full speed.
 - Every screen has a menu bar and a Dock, in the size that fits its scaling. Desktop Settings > Screens can put them on one screen only, let each Dock show just the windows on its screen, and make the Dock on the others smaller or larger. A full-screen app only hides what is on its own screen.
 - Windows side by side: Ctrl+Windows+Alt and the arrows move a window to a half or a quarter of the screen, C to the middle, Enter fills the screen and Backspace goes back. Windows that you drag to an edge get the same space around them.
 - Each corner of the screen can show all windows, show the desktop or lock the PC. Both are in Desktop Settings > Windows & Corners.
