@@ -40,7 +40,7 @@ function Send($m, $w, $p) {
 function Key($k) { Send 0x100 $k }
 function Press($p, $to = $p) { Send 0x200 0 $p; Send 0x201 1 $p; Send 0x202 0 $to }
 function Start-Copy($theme) {
-    (Get-Content "$root\config.default.toml" -Raw).Replace('theme = "auto"', "theme = `"$theme`"").Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false') | Set-Content "$dir\config.toml"
+    (Get-Content "$root\config.default.toml" -Raw).Replace('theme = "auto"', "theme = `"$theme`"").Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false').Replace('files = true', 'files = false') | Set-Content "$dir\config.toml"
     Start-Process $exe
     if (-not (Until { (Win 'question') -ne [IntPtr]::Zero -or [GD.W]::IsWindowVisible((Win 'bar')) } 6000)) { throw 'Lumra did not start' }
     Start-Sleep -Milliseconds 500; if ((State).open -ne 'false') { throw 'unexpected question' }

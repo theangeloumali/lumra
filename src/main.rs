@@ -5,6 +5,7 @@ mod app;
 mod appbar;
 mod apps;
 mod ask;
+mod badge;
 mod banner;
 mod bar;
 mod behind;
@@ -40,6 +41,7 @@ mod info;
 mod island;
 mod lens;
 mod curtain;
+mod leave;
 mod lock;
 mod media;
 mod menu;
@@ -55,6 +57,7 @@ mod panes;
 mod peek;
 mod pics;
 mod pinned;
+mod places;
 mod preview;
 mod procs;
 mod quiz;
@@ -77,7 +80,9 @@ mod tasks;
 mod tiles;
 mod trace;
 mod tray;
+mod update;
 mod walls;
+mod welcome;
 mod widgets;
 mod win;
 
@@ -197,6 +202,7 @@ fn fullscreen(on: bool) {
     if let Some(d) = app().dock.get() {
         d.cover(on);
     }
+    lens::cover(on);
     if let Some(i) = app().island.get() {
         i.cover(on);
     }
@@ -381,6 +387,9 @@ impl win::Win for Main {
                 corners::raise();
                 screens::follow(false);
                 tray::check();
+                if screens::first() {
+                    update::tick(a.cfg().b("update.check", false));
+                }
                 look_at_panels();
                 widgets::tick();
                 clips::tidy();
@@ -466,6 +475,7 @@ impl win::Win for Main {
             }
             NOTES if w.0 == 1 => banner::heard(*unsafe { Box::from_raw(l.0 as *mut Option<notes::News>) }),
             NOTES if w.0 == 2 => banner::nudge(),
+            NOTES if w.0 == 3 => banner::settled(*unsafe { Box::from_raw(l.0 as *mut [Option<std::time::SystemTime>; 3]) }),
             NOTES => {
                 let v = unsafe { Box::from_raw(l.0 as *mut notes::Answer) };
                 if let Some(c) = a.center.get() {
@@ -489,6 +499,7 @@ impl win::Win for Main {
                 }
             }
             TRAY => if let Some(b) = a.bar.get() { b.extras.changed(b) },
+            WM_COPYDATA if !screens::first() => badge::told(l),
             WM_COPYDATA => settings::heard(l),
             WM_HOTKEY if w.0 == 2 => show_apps(),
             WM_HOTKEY if w.0 == 3 => lock::lock(),
@@ -575,11 +586,16 @@ impl win::Win for Main {
                 15 => { let _ = bar::ask(l.0 == 0); }
                 16 => { let _ = std::fs::write(cfg::dir().join("ask.txt"), a.ask.get().map_or("open=false\n".into(), |q| q.describe())); }
                 stack::FOLDERS => stack::changed(),
+                badge::ASKED => badge::tell(),
+                update::HEARD => {
+                    update::heard();
+                    refresh();
+                }
                 63 => { let _ = std::fs::write(cfg::dir().join("folder.txt"), a.dock.get().and_then(|d| d.stack.get()).map_or("open=false\n".into(), |s| s.describe())); }
                 64 => show_clips(),
                 65 => { let _ = std::fs::write(cfg::dir().join("clips.txt"), clips::describe()); }
                 69 => { let _ = std::fs::write(cfg::dir().join("screens.txt"), screens::describe()); }
-                68 => { let _ = std::fs::write(cfg::dir().join("tiles.txt"), tiles::describe()); }
+                70 => { let _ = std::fs::write(cfg::dir().join("tiles.txt"), tiles::describe()); }
                 66 => { let _ = std::fs::write(cfg::dir().join("game.txt"), game::describe()); }
                 67 => { let _ = std::fs::write(cfg::dir().join("quiz.txt"), quiz::describe()); }
                 60 => widgets::edit(),
@@ -690,17 +706,19 @@ fn run() -> Result<i32> {
                 let skip = a.cfg().s("search.skip", "");
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_secs(20));
-                    disk::refresh(&skip, drop);
+                    disk::refresh(&skip, disk::Effort::Calm, drop);
                 });
             }
         }
         a.look.set((a.light(), sys::transparency()));
         if !first {
             screens::end_with_the_main_copy(main);
+            update::heard();
             relayout();
             let _ = RegisterShellHookWindow(main);
             load_catalog(main);
             full::start();
+            screens::pass(badge::ASKED, 0);
             SetTimer(Some(main), TICK, 2000, None);
             let code = turn();
             release_edges(a);
@@ -709,6 +727,7 @@ fn run() -> Result<i32> {
         clips::apply(main);
         bind_hotkeys(main);
         relayout();
+        let known = cfg::dir().join("started.txt").exists();
         let _ = std::fs::write(cfg::dir().join("started.txt"), "The time of this file is when the desktop was last ready, for tools/startup.ps1.\n");
         switcher::apply();
         desk::apply();
@@ -723,6 +742,8 @@ fn run() -> Result<i32> {
         banner::apply();
         opener::apply();
         full::start();
+        welcome::greet(known);
+        update::heard();
         SetTimer(Some(main), TICK, 2000, None);
         screens::follow(true);
         let code = turn();
@@ -804,8 +825,10 @@ fn main() -> Result<()> {
         match args.first().map(|a| a.as_str()) {
             Some("lock-picture") => return lock::set(), // the same, see lock.rs
             Some("folder-ask") => return stack::choose(), // the same, see stack.rs
+            Some("update-check") => return { update::ask(); Ok(()) }, // the same, see update.rs
             Some("lock-restore") => return lock::restore(),
             Some("folders-restore") => return Ok(opener::give_back()),
+            Some("welcome") => return welcome::run(args.get(1).and_then(|p| p.parse().ok()).unwrap_or(0)),
             Some("activity") => return activity::run(args.get(1).and_then(|p| p.parse().ok()).unwrap_or(0)),
             Some("preview") => return preview::run(args.get(1).map(String::as_str)),
             Some("shot-list") => return Ok(snap::describe()),
@@ -856,12 +879,12 @@ fn main() -> Result<()> {
                 "clipboard" => 64, // what was copied lately
                 "clipboard-list" => 65,
                 "game-list" => 66,
-                "tiles-list" => 68,
+                "tiles-list" => 70,
                 "screens-list" => 69,
                 "quiz-list" => 67,
                 "timer" => 24, // with a number of seconds, 0 stops it
                 "tray-list" => 40,
-                "settings-list" | "activity-list" | "preview-list" | "files-list" => 0, // these go to the window itself, see below
+                "settings-list" | "welcome-list" | "activity-list" | "preview-list" | "files-list" => 0, // these go to the window itself, see below
                 _ => return Ok(()),
             };
             if let Some(o) = own::ALL.iter().find(|o| c.strip_suffix("-list") == Some(o.word)) {

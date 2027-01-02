@@ -16,6 +16,10 @@ The scripts in `tools` test the running program. Quit Lumra before you run them.
 - `test-files` works with files that it makes itself, and sends one of them through the Recycle Bin and back.
 - `test-preview` opens pictures and PDFs that it makes itself.
 - `test-tray` tries the icons of other programs and only runs in a virtual machine.
+- `test-welcome` checks that the welcome window comes once after installing and after an update. A copy under test only shows it when `welcome.txt` is in its settings folder.
+- `test-update` looks for updates and downloads one from a folder instead of GitHub, and only writes down that it would install (`-Daily` also waits for the look that comes by itself). `cargo test github -- --ignored --nocapture` downloads the newest release from GitHub and checks it.
+- `test-leave` presses the buttons on the Lumra page of the settings. A copy under test only writes down that it would uninstall.
+- `test-badges` counts made-up notifications on dock icons (`-Side left` or `right` for a dock at the side) and checks that reading the real list does not bring the next look, and `test-windows` clicks on an app with three windows.
 - `test-banners` shows banners for made-up notifications, and its copy only writes down when it would hide Windows' own.
 - `test-hush` does that for real, next to real notifications, and `test-sound.sh` takes the sound card away and brings it back; both only run in a virtual machine.
 - `test-control` switches everything in Control Center and puts it back (run it in a normal terminal).
@@ -25,15 +29,20 @@ The scripts in `tools` test the running program. Quit Lumra before you run them.
 - `test-motion` films a window that is minimised and an app that starts.
 - `test-apps` does that with six real programs, started with empty profiles and closed again.
 - `test-glass` checks that the dock shows the colours that are behind it now.
+- `test-rest` covers the screen with a full-screen window and checks that Lumra gives the memory of the liquid glass back, and that the dock comes back with glass and with the same colours.
 - `test-ask` answers the question before a restart or shutdown, and the PC never really restarts: a copy with its own settings folder (`LUMRA_CONFIG`) only writes down what it would have done.
 - `test-curtain` checks our lock screen without locking the PC. With `-Live` Windows starts it as a screen saver, without a password (run that in a normal terminal).
 - `test-lock` checks that Windows' lock screen follows the wallpaper, without changing either of them.
 - `lock-screen.ps1` turns the widgets and tips on the lock screen off or back on (`-Undo`), and as an administrator also the blur behind the password box (`-ClearSignIn`).
 - `startup.ps1` shows how long after signing in Lumra was ready.
 - `test-smooth` measures how evenly the dock follows the mouse, and `test-memory` what stays in memory after using the app grid.
-- `test-start-menu.ps1` checks the Start menu entry (run it in a normal terminal), `test-install.ps1` checks that uninstalling restores every setting, `test-wallpaper.ps1` checks that a slideshow, a picture for each screen and a picture whose file is gone all come back, `test-before.ps1` checks that the file it restores them from keeps every path, and `measure.ps1` measures memory and CPU.
+- `test-start-menu.ps1` checks the Start menu entry (run it in a normal terminal), `test-install.ps1` checks that uninstalling restores every setting (with `-Own`, by the copy that the installer leaves on the PC), `test-wallpaper.ps1` checks that a slideshow, a picture for each screen and a picture whose file is gone all come back, `test-before.ps1` checks that the file it restores them from keeps every path, and `measure.ps1` measures memory and CPU.
 
 The scripts that need a virtual machine use the one of the [sign-in page](../signin/README.md#testing), with the folders and names it had on the PC where this was written.
+
+## Staying in sync with the original project
+
+`tools/sync.ps1` shows what the [original project](https://github.com/nylla8444/lumra) has that this one does not, tries the merge without changing a file, and names the files that both sides changed. With `-Merge` it brings everything in on a new branch `sync/original-...`. When both sides changed the same lines, it stops there and tells how to go on or give up. It never pushes and never touches another branch. `test-sync` tries all of that on two small projects in the temp folder.
 
 ## Measuring
 

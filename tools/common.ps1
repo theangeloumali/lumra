@@ -187,9 +187,35 @@ function Move-Old {
     if ($w -like "$old\*") { Set-Wallpaper ($Home2 + $w.Substring($old.Length)) }
     'Your settings came along from mac-shell, the earlier name.'
 }
+# What runs of Lumra for this user. Somebody else who is signed in may have a Lumra of their own.
+function Get-Ours { $me = (Get-Process -Id $PID).SessionId; Get-Process lumra -ErrorAction SilentlyContinue | Where-Object SessionId -eq $me }
 function Stop-Shell {
-    if (Get-Process lumra -ErrorAction SilentlyContinue) {
+    if ((Get-Ours) -and (Test-Path $Exe)) {
         & $Exe quit
-        for ($i = 0; $i -lt 30 -and (Get-Process lumra -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 200 }
+        for ($i = 0; $i -lt 30 -and (Get-Ours); $i++) { Start-Sleep -Milliseconds 200 }
     }
+}
+# Ends Lumra and all its windows for uninstalling, and tells whether that worked. Files goes on until it has copied everything.
+function Stop-All {
+    if (-not (Get-Ours)) { return $true }
+    if (Test-Path $Exe) { & $Exe quit }
+    for ($i = 0; $i -lt 60; $i++) {
+        $p = @(Get-Ours); if (-not $p) { return $true }
+        if ($i -eq 10) { foreach ($q in $p) { [void]$q.CloseMainWindow() } }   # a window that was open without the desktop
+        Start-Sleep -Milliseconds 250
+    }
+    $false
+}
+# Tells how it went: in a window when the script has $Window, and otherwise in the terminal.
+function Say($text, $icon) {
+    if (-not $Window) { return $text }
+    # Windows lets a hidden program like this one only come to the front after some input, so this presses a key that nothing uses.
+    try {
+        Add-Type -Namespace Lumra -Name Key -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);'
+        foreach ($up in 0, 2) { [Lumra.Key]::keybd_event(0xE8, 0, $up, [UIntPtr]::Zero) }
+        Start-Sleep -Milliseconds 50
+    } catch { }   # the message matters more
+    Add-Type -AssemblyName System.Windows.Forms
+    $top = [Enum]::ToObject([Windows.Forms.MessageBoxOptions], 0x50000)   # in front and above all windows, or nobody may see it
+    [void][Windows.Forms.MessageBox]::Show($text, 'Lumra', 'OK', $icon, 'Button1', $top)
 }

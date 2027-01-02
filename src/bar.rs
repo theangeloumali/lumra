@@ -2,7 +2,7 @@
 use crate::{
     app::app,
     appbar, apps,
-    ask::{Ask, Question},
+    ask::{self, Question},
     center::Center,
     control::Control,
     extras::Extras,
@@ -141,7 +141,8 @@ impl Bar {
         let marked = self.opened.get().filter(|_| a.bar_busy());
         let waves = vol.map(|(p, m)| if m || p == 0 { 0 } else if p < 34 { 1 } else if p < 67 { 2 } else { 3 });
         // Only redraw when something visible changed.
-        let key = format!("{name}|{clock}|{bat:?}|{net:?}|{waves:?}|{stats:?}|{marked:?}|{}|{}", self.white.get(), self.extras.key());
+        let news = crate::update::waits().is_some();
+        let key = format!("{news}|{name}|{clock}|{bat:?}|{net:?}|{waves:?}|{stats:?}|{marked:?}|{}|{}", self.white.get(), self.extras.key());
         if *self.drawn.borrow() == key {
             return Ok(());
         }
@@ -177,6 +178,11 @@ impl Bar {
                 hot(z, x, r);
                 text(rt, f, t, rect(x + 9.0 * s, 0.0, r - 9.0 * s, h), &ink, Align::Left);
                 zones.push((x, r, z));
+                if z == Zone::Logo && news {
+                    // a newer version waits in this menu
+                    let (d, c) = (2.7 * s, windows_numerics::Vector2 { X: r - 6.5 * s, Y: h / 2.0 - 5.5 * s });
+                    unsafe { rt.FillEllipse(&D2D1_ELLIPSE { point: c, radiusX: d, radiusY: d }, &brush(rt, rgba(1.0, 0.58, 0.0, 1.0))?) };
+                }
                 x = r;
             }
             // right side, from the edge inwards
@@ -289,7 +295,7 @@ impl Bar {
     /// Which list is open and where everything is, for the tests.
     pub fn describe(&self) -> String {
         let h = self.surf.borrow().as_ref().map_or(0, |s| s.h);
-        let mut t = format!("open={:?}\n", self.opened.get().filter(|_| app().menu().open.get()));
+        let mut t = format!("open={:?}\nupdate={:?}\n", self.opened.get().filter(|_| app().menu().open.get()), crate::update::waits());
         for (l, r, z) in self.zones.borrow().iter() {
             t += &format!("{z:?} {} {} {} {}\n", *l as i32, self.y.get(), *r as i32, self.y.get() + h);
         }
@@ -417,21 +423,14 @@ pub fn win_combo(key: u8) -> Result<()> {
 
 /// Asks before the PC restarts or shuts down.
 pub fn ask(restart: bool) -> Result<()> {
-    let a = app();
-    let w = match a.ask.get() {
-        Some(w) => w,
-        None => {
-            let w = Ask::new(&a.compose)?;
-            a.ask.get_or_init(|| w)
-        }
-    };
     let (glyph, what, yes, args) = if restart { ("\u{E72C}", "restart", "Restart", "/r /t 0") } else { ("\u{E7E8}", "shut down", "Shut Down", "/s /t 0") };
-    w.show(Question {
+    ask::show(Question {
         glyph,
         title: format!("Are you sure you want to {what} your computer now?"),
         text: "All open apps will be closed. Save your work first.".into(),
         yes: yes.into(),
         act: Rc::new(move || shutdown(args)),
+        careful: false,
     })
 }
 
@@ -449,6 +448,8 @@ fn shutdown(args: &str) {
 fn logo_items() -> Vec<Item> {
     vec![
         Item::new("About This PC", || apps::open("ms-settings:about")),
+        Item::new("What's New in Lumra...", || crate::own::WELCOME.open(crate::welcome::NEW)),
+        Item::new(&crate::update::waits().map_or("Software Update...".into(), |v| format!("Update to Lumra {v}...")), || crate::settings::open(crate::settings::LUMRA)),
         Item::line(),
         Item::new("System Settings...", || apps::open("ms-settings:")),
         Item::new("App Store...", || apps::open("ms-windows-store:")),

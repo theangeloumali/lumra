@@ -1,7 +1,7 @@
 //! Reads Windows' list of notifications, and removes the ones the user clears. Nothing is stored or sent anywhere.
 //! Windows may take a moment to answer, so every call runs on a thread of its own and answers with a message.
-use crate::{cfg, hush};
-use std::{collections::HashSet, fs, path::PathBuf, time::SystemTime};
+use crate::{badge, cfg, hush};
+use std::{collections::HashSet, fs, path::PathBuf, time::{Duration, SystemTime}};
 use windows::{
     UI::Notifications::{Management::*, *},
     Win32::{
@@ -49,13 +49,14 @@ fn one(n: &UserNotification) -> Result<Note> {
     })
 }
 
-fn read(remove: &[u32]) -> Result<Vec<Note>> {
+/// `ask` lets Windows ask the user for permission, if it never did.
+fn read(remove: &[u32], ask: bool) -> Result<Vec<Note>> {
     if let Some(v) = samples(remove) {
         return Ok(v);
     }
     let l = UserNotificationListener::Current()?;
     let mut s = l.GetAccessStatus()?;
-    if s == UserNotificationListenerAccessStatus::Unspecified {
+    if ask && s == UserNotificationListenerAccessStatus::Unspecified {
         s = l.RequestAccessAsync()?.join()?; // Windows asks the user
     }
     if s != UserNotificationListenerAccessStatus::Allowed {
@@ -93,7 +94,7 @@ pub fn ask(main: HWND, ask: usize, remove: Vec<u32>) {
     let main = main.0 as isize;
     std::thread::spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let p = Box::into_raw(Box::new((ask, read(&remove).ok()) as Answer));
+        let p = Box::into_raw(Box::new((ask, read(&remove, true).ok()) as Answer));
         if PostMessageW(Some(HWND(main as *mut _)), crate::NOTES, WPARAM(0), LPARAM(p as isize)).is_err() {
             drop(Box::from_raw(p));
         }
@@ -111,9 +112,26 @@ pub fn stamp() -> [Option<SystemTime>; 3] {
     ["wpndatabase.db", "wpndatabase.db-wal", "sample-notes.txt"].map(|f| fs::metadata(p.join(f)).and_then(|m| m.modified()).ok())
 }
 
-/// What is on the list now, and the notifications on it that get a banner of ours.
+/// Windows writes to its files when it is asked for the list, until a few milliseconds after its answer. This waits until they
+/// stay the same three times in a row, but not for long: others may make it write too.
+fn settle<T: PartialEq>(look: impl Fn() -> T, wait: impl Fn()) -> T {
+    let (mut last, mut same) = (look(), 0);
+    for _ in 0..20 {
+        wait();
+        let now = look();
+        same = if now == last { same + 1 } else { 0 };
+        last = now;
+        if same == 3 {
+            break;
+        }
+    }
+    last
+}
+
+/// What is on the list now, whose it is and when it came, and the notifications on it that get a banner of ours.
 pub struct News {
     pub ids: HashSet<u32>,
+    pub waiting: badge::Waiting,
     pub new: Vec<Note>,
 }
 
@@ -132,26 +150,31 @@ fn fresh(all: Vec<Note>, known: &HashSet<u32>, now: i64) -> Vec<Note> {
 }
 
 /// Removes these notifications, then sends `main` what is new. What was there before never leaves the thread. The first time,
-/// without `known`, nothing is new.
-pub fn news(main: HWND, known: Option<HashSet<u32>>, remove: Vec<u32>) {
+/// without `known`, nothing is new. For `ask` see `read`.
+pub fn news(main: HWND, known: Option<HashSet<u32>>, remove: Vec<u32>, ask: bool) {
     let main = main.0 as isize;
     std::thread::spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let news = read(&remove).ok().map(|all| {
+        let news = read(&remove, ask).ok().map(|all| {
             hush::begin();
             let ids = all.iter().map(|n| n.id).collect();
+            let waiting = all.iter().map(|n| (n.app.clone(), n.time)).collect();
             let mut new = known.map_or(vec![], |k| fresh(all, &k, now()));
             new.retain(|n| hush::whose(&n.app) == hush::Whose::Ours);
             if !new.is_empty() && !calm() {
                 new.clear();
             }
-            News { ids, new }
+            News { ids, waiting, new }
         });
         if news.is_none() {
             hush::sorry();
         }
         let p = Box::into_raw(Box::new(news));
         if PostMessageW(Some(HWND(main as *mut _)), crate::NOTES, WPARAM(1), LPARAM(p as isize)).is_err() {
+            drop(Box::from_raw(p));
+        }
+        let p = Box::into_raw(Box::new(settle(stamp, || std::thread::sleep(Duration::from_millis(30)))));
+        if PostMessageW(Some(HWND(main as *mut _)), crate::NOTES, WPARAM(3), LPARAM(p as isize)).is_err() {
             drop(Box::from_raw(p));
         }
         CoUninitialize();
@@ -162,6 +185,15 @@ pub fn news(main: HWND, known: Option<HashSet<u32>>, remove: Vec<u32>) {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn our_own_traces_are_waited_for() {
+        let n = std::cell::Cell::new(0);
+        let wait = || n.set(n.get() + 1);
+        assert_eq!((settle(|| n.get().min(4), wait), n.get()), (4, 7), "three times the same");
+        n.set(0);
+        assert_eq!((settle(|| n.get(), wait), n.get()), (20, 20), "somebody else writes all the time");
+    }
 
     #[test]
     fn only_what_just_came_is_news() {

@@ -125,6 +125,7 @@ impl App {
     pub fn note_active(&self, h: HWND) {
         if apps::is_app_window(h) {
             self.active.set(h);
+            crate::badge::front(h);
             if let Some(g) = self.genie.get() {
                 g.seen(h);
             }

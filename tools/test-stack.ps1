@@ -22,7 +22,7 @@ Real-Pixels
 $mid = [int]((Screen-Width) / 2); $floor = (Screen-Height) - 1; $away = [int]((Screen-Height) / 4)
 $dir = Join-Path ([IO.Path]::GetTempPath()) "lumra-stack-$(Get-Date -Format yyyyMMddHHmmss)"; $box = "$dir\Test Folder"
 New-Item -ItemType Directory $dir, $box, "$box\Inside", "$dir\two", "$dir\two\Dragged", "$dir\Chosen" | Out-Null
-(Get-Content "$PSScriptRoot\..\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false').Replace('files = true', 'files = false') | Set-Content "$dir\config.toml"
+(Get-Content "$PSScriptRoot\..\config.default.toml" -Raw).Replace('apps = "taskbar"', 'apps = "own"').Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false').Replace('files = true', 'files = false') | Set-Content "$dir\config.toml"
 Add-Content "$dir\config.toml" "`n[files]`nonly = `"$(if ($Folder) { Split-Path $Folder } else { $dir })`"" # only from there may the test drag
 Set-Content "$dir\pins.txt" 'C:\Windows\System32\winver.exe'; Set-Content "$dir\folders.txt" "$box | name"
 'b', 'a', 'c' | ForEach-Object { Set-Content "$box\$_.txt" $_; Start-Sleep -Milliseconds 30 }; Set-Content "$box\Inside\deep.txt" 'x'
@@ -71,7 +71,7 @@ try {
     [void]$app.CloseMainWindow(); $sw = [Diagnostics.Stopwatch]::StartNew()
     Check 'it stays, with a grey dot, when it goes on without a window' (Until { (Tile '*staying.exe*') -match 'background \| windows=0' } 5000) "$($sw.ElapsedMilliseconds) ms"
     [void][T.W]::SetCursorPos($mid, $away); Start-Sleep -Milliseconds 500; Shot 'stack-dot' 700 1060 520 130
-    $i = Index '*staying.exe*'; & $exe dock-menu $i; Start-Sleep -Milliseconds 400; Shot 'stack-stop'; Menu-Key 0x26; Menu-Key 0x0D
+    $i = Index '*staying.exe*'; & $exe dock-menu $i; Start-Sleep -Milliseconds 400; Shot 'stack-stop'; Menu-Key 0x26; Menu-Key 0x26; Menu-Key 0x26; Menu-Key 0x0D
     Check 'Stop Running in Background ends it' ($app.WaitForExit(4000)); Check 'in the polite way' ((Get-Content "$dir\ended.txt" -ErrorAction SilentlyContinue) -eq 'WindowsShutDown') (Get-Content "$dir\ended.txt" -ErrorAction SilentlyContinue)
     Check 'and its icon goes' (Until { -not (Tile '*staying.exe*') } 5000)
     $app = Start-Process "$dir\staying.exe" -ArgumentList 'go', "`"$dir`"" -PassThru; [void](Until { (Tile '*staying.exe*') -match 'windows=1' } 6000)

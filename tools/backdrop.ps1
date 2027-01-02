@@ -1,7 +1,8 @@
 # Test helper: covers the screen with a plain gradient so screenshots never show the user's windows.
-param([int]$Seconds = 20, [switch]$Light, [string]$Picture = '')
+# With -Hold it keeps the keyboard, like an app that is in use.
+param([int]$Seconds = 20, [switch]$Light, [string]$Picture = '', [switch]$Hold)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-Add-Type -Namespace N -Name D -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c);'
+Add-Type -Namespace N -Name D -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c); [DllImport("user32.dll")] public static extern bool LockSetForegroundWindow(uint c); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);'
 [void][N.D]::SetProcessDpiAwarenessContext([IntPtr]::new(-4))
 $f = New-Object Windows.Forms.Form
 $f.FormBorderStyle = 'None'; $f.StartPosition = 'Manual'; $f.Text = 'Lumra test backdrop'
@@ -16,5 +17,6 @@ if ($Picture) { $f.BackgroundImage = [Drawing.Image]::FromFile($Picture); $f.Bac
     $e.Graphics.FillRectangle($g, $f.ClientRectangle)
     0..9 | ForEach-Object { $e.Graphics.FillEllipse((New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(90, 255, 220 - 20 * $_, 60 + 18 * $_))), 60 + 190 * $_, 120 + 90 * ($_ % 3) + 700 * ($_ % 2), 210, 210) }
 }) }
+if ($Hold) { $f.Add_Shown({ [void][N.D]::SetForegroundWindow($f.Handle); [void][N.D]::LockSetForegroundWindow(1) }) }
 $t = New-Object Windows.Forms.Timer; $t.Interval = $Seconds * 1000; $t.Add_Tick({ $f.Close() }); $t.Start()
 [Windows.Forms.Application]::Run($f)

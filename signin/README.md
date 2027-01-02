@@ -12,7 +12,7 @@ your password, not only your PIN. There is no warranty.
 
 ## Putting it in, switching it off, taking it out
 
-Download `lumra-signin-<version>-x64.zip` from [Releases](https://github.com/nylla8444/lumra/releases/latest) and extract it, or
+Download `lumra-signin-<version>-x64.zip` from [Releases](https://github.com/theangeloumali/lumra/releases/latest) and extract it, or
 build it with `bash pack.sh`, which puts everything into `target/pack`. In that folder, in a terminal:
 
     signin install [pin | password] [--straight]

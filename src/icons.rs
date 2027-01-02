@@ -228,17 +228,8 @@ impl Icons {
             if let Some(p) = stack::path(id) {
                 return stack::icon(rt, &p, s);
             }
-            if id == APPS {
-                // Our own drawing: a grid of coloured dots.
-                rt.FillGeometry(&shape, &vertical(rt, s, [1.0, 1.0, 1.0], [0.89, 0.90, 0.94])?, None);
-                let cols = [(1.0, 0.27, 0.23), (1.0, 0.62, 0.04), (0.2, 0.78, 0.35), (0.04, 0.52, 1.0), (0.69, 0.32, 0.87), (1.0, 0.8, 0.0), (0.35, 0.78, 0.98), (1.0, 0.22, 0.45), (0.55, 0.55, 0.6)];
-                for (i, c) in cols.iter().enumerate() {
-                    let (cx, cy, q) = (s * (0.27 + 0.23 * (i % 3) as f32), s * (0.27 + 0.23 * (i / 3) as f32), s * 0.082);
-                    let dot = |d: f32| D2D1_ROUNDED_RECT { rect: rect(cx - q, cy - q + d, cx + q, cy + q + d), radiusX: q * 0.62, radiusY: q * 0.62 };
-                    rt.FillRoundedRectangle(&dot(s * 0.012), &brush(rt, rgba(0.0, 0.0, 0.0, 0.16))?);
-                    rt.FillRoundedRectangle(&dot(0.0), &brush(rt, rgba(c.0, c.1, c.2, 1.0))?);
-                }
-                return edge(rt, s, light);
+            if id == APPS || id == own::WELCOME.id {
+                return lumra(rt, s, light);
             }
             if id == QUESTION {
                 shield(rt, &shape, s)?;
@@ -335,6 +326,22 @@ fn shield(rt: &ID2D1RenderTarget, shape: &ID2D1PathGeometry, s: f32) -> Result<(
         rt.DrawGeometry(&body, &brush(rt, rgba(0.0, 0.0, 0.0, 0.25))?, s * 0.012, None);
     }
     Ok(())
+}
+
+/// The Apps icon, which is that of Lumra too.
+pub fn lumra(rt: &ID2D1RenderTarget, s: f32, light: bool) -> Result<()> {
+    unsafe {
+        // Our own drawing: a grid of coloured dots.
+        rt.FillGeometry(&squircle(rt, s, 0.5)?, &vertical(rt, s, [1.0, 1.0, 1.0], [0.89, 0.90, 0.94])?, None);
+        let cols = [(1.0, 0.27, 0.23), (1.0, 0.62, 0.04), (0.2, 0.78, 0.35), (0.04, 0.52, 1.0), (0.69, 0.32, 0.87), (1.0, 0.8, 0.0), (0.35, 0.78, 0.98), (1.0, 0.22, 0.45), (0.55, 0.55, 0.6)];
+        for (i, c) in cols.iter().enumerate() {
+            let (cx, cy, q) = (s * (0.27 + 0.23 * (i % 3) as f32), s * (0.27 + 0.23 * (i / 3) as f32), s * 0.082);
+            let dot = |d: f32| D2D1_ROUNDED_RECT { rect: rect(cx - q, cy - q + d, cx + q, cy + q + d), radiusX: q * 0.62, radiusY: q * 0.62 };
+            rt.FillRoundedRectangle(&dot(s * 0.012), &brush(rt, rgba(0.0, 0.0, 0.0, 0.16))?);
+            rt.FillRoundedRectangle(&dot(0.0), &brush(rt, rgba(c.0, c.1, c.2, 1.0))?);
+        }
+        edge(rt, s, light)
+    }
 }
 
 /// The icon of Preview: a picture of hills, and a magnifying glass on it.

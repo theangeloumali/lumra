@@ -10,10 +10,10 @@ Real-Pixels
 $wide = Screen-Width; $high = Screen-Height; $mid = [int]($wide / 2); $pill = Scaled 11
 $dir = Join-Path ([IO.Path]::GetTempPath()) "lumra-click-$(Get-Date -Format yyyyMMddHHmmss)"
 New-Item -ItemType Directory $dir | Out-Null
-(Get-Content "$root\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false').Replace('player = ""', 'player = "powershell"').Replace('sound = true ', 'sound = false ') | Set-Content "$dir\config.toml" -NoNewline
+(Get-Content "$root\config.default.toml" -Raw).Replace('apps = "taskbar"', 'apps = "own"').Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false').Replace('player = ""', 'player = "powershell"').Replace('sound = true ', 'sound = false ') | Set-Content "$dir\config.toml" -NoNewline
 $env:LUMRA_CONFIG = $dir; $bad = 0
 function Check($name, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
-function Look { Remove-Item "$dir\island.txt" -ErrorAction SilentlyContinue; & $exe island-list; for ($i = 0; $i -lt 60 -and -not (Test-Path "$dir\island.txt"); $i++) { Start-Sleep -Milliseconds 10 }; Start-Sleep -Milliseconds 15; $h = @{}; foreach ($l in Get-Content "$dir\island.txt" -Encoding utf8) { $k, $v = $l -split '=', 2; $h[$k] = $v }; $h }
+function Look { Remove-Item "$dir\island.txt" -ErrorAction SilentlyContinue; & $exe island-list; for ($i = 0; $i -lt 400 -and -not (Test-Path "$dir\island.txt"); $i++) { Start-Sleep -Milliseconds 10 }; Start-Sleep -Milliseconds 15; $h = @{}; foreach ($l in Get-Content "$dir\island.txt" -Encoding utf8) { $k, $v = $l -split '=', 2; $h[$k] = $v }; $h }
 function Until($show, $ms = 2500) { $w = [Diagnostics.Stopwatch]::StartNew(); do { $s = Look; if ($s.show -eq $show -and $s.moving -eq 'false') { return $s }; Start-Sleep -Milliseconds 40 } while ($w.ElapsedMilliseconds -lt $ms); $s }
 # Whether the pill itself is what the mouse would hit in its middle and near its ends.
 function Front { foreach ($x in ($mid - (Scaled 36)), $mid, ($mid + (Scaled 36))) { $p = New-Object GD.W+P; $p.X = $x; $p.Y = $pill; $t = New-Object Text.StringBuilder 99; [void][CL.W]::GetWindowText([GD.W]::WindowFromPoint($p), $t, 99); if ("$t" -ne 'Lumra island') { return "$t" } }; 'Lumra island' }

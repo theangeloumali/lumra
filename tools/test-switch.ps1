@@ -162,7 +162,7 @@ try {
     [void][T.W]::PostMessage($three, 0x8002, [IntPtr]0, [IntPtr]0); [void](Wait-For { Bar-On-Top } 4500); $config | Set-Content "$dir\config.toml"; Start-Sleep -Milliseconds 2600
     $alone = $config.Replace('enabled = true          # Alt+Tab', 'enabled = false         # Alt+Tab'); $alone | Set-Content "$dir\config.toml"; Start-Sleep -Milliseconds 2600
     Check 'the hook stays for the Windows key when only Alt+Tab is off' ((State).hook -eq 'on')
-    ($alone -replace '(\[overview\]\r?\n)enabled = true', '$1enabled = false').Replace('windows_key = "apps"', 'windows_key = "start"') | Set-Content "$dir\config.toml"; $off = Hook-Is 'off'
+    ($config -replace '(?m)^enabled = true( +# (Alt|Windows)\+Tab)', 'enabled = false$1' -replace '(?m)^windows_key = "\w+"', 'windows_key = "start"') | Set-Content "$dir\config.toml"; $off = Hook-Is 'off'
     $config | Set-Content "$dir\config.toml"; Check 'without all three there is no hook, and it comes back' ($off -and (Hook-Is 'on'))
     Bring $twoB; Bring $three; Tap; Check 'and switches afterwards' (In-Front $twoB)
     Check 'still no Tab and no menu in any window' (-not $script:stray) $script:stray
@@ -170,7 +170,7 @@ try {
     Get-Process lumra | ForEach-Object { "      memory: private $([math]::Round($_.PrivateMemorySize64/1MB,1)) MB" }
 } catch { Check 'the test ran to its end' $false "$_ (line $($_.InvocationInfo.ScriptLineNumber))" } finally {
     foreach ($k in $ALT, $SHIFT, $TAB) { try { [T.W]::keybd_event($k, 0, 2, [UIntPtr]::Zero) } catch { "could not release key $k" } }
-    try { & $exe quit; [void](Wait-For { -not (Get-Process lumra -ErrorAction SilentlyContinue) } 3000) } catch { "quit: $_" }
+    try { & $exe quit; [void](Wait-For { -not (Get-Process lumra -ErrorAction SilentlyContinue) } 10000) } catch { "quit: $_" }
     try { Get-Process lumra -ErrorAction SilentlyContinue | Where-Object Path -eq $exe | Stop-Process -Force } catch { "stop: $_" }
     foreach ($p in $mine) { try { if (-not $p.HasExited) { $p.Kill(); [void]$p.WaitForExit(2000) } } catch { "window: $_" } }
     try { Remove-Item $dir -Recurse -Force } catch { "folder: $_" }

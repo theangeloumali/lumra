@@ -1,9 +1,10 @@
 [package]
 name = "lumra"
-version = "0.2.2"
+version = "0.2.4"
 edition = "2024"
 description = "A light macOS-style menu bar, dock and search box for Windows 11. Native Win32, no browser engine."
 license = "MIT"
+repository = "https://github.com/theangeloumali/lumra"
 
 [dependencies]
 windows-core = "0.62" # the implement macro names it
@@ -27,8 +28,8 @@ features = [
   "UI_Notifications_Management",
   "Win32_Foundation",
   "Win32_Graphics_Direct2D_Common",
+  "Win32_Graphics_Direct3D",
   "Win32_Graphics_Direct3D11",
-  "Win32_Graphics_Direct3D_Fxc",
   "Win32_Graphics_DirectComposition",
   "Win32_Graphics_DirectWrite",
   "Win32_Graphics_Dwm",
@@ -42,7 +43,9 @@ features = [
   "Win32_NetworkManagement_Ndis",
   "Win32_NetworkManagement_NetManagement",
   "Win32_NetworkManagement_WiFi",
+  "Win32_Networking_WinHttp",
   "Win32_Security_Authorization",
+  "Win32_Security_Cryptography",
   "Win32_Storage_EnhancedStorage",
   "Win32_Storage_FileSystem",
   "Win32_Storage_Packaging_Appx",

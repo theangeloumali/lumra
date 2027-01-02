@@ -26,7 +26,7 @@ function Told($screen, $cmd, $file) {
 function Shown($title) {
     $h = [IntPtr]::Zero
     while (($h = [SC.W]::FindWindowEx([IntPtr]::Zero, $h, 'LumraWindow', $title)) -ne [IntPtr]::Zero) {
-        if ([GD.W]::IsWindowVisible($h)) { $r = New-Object GD.W+R; [void][GD.W]::GetWindowRect($h, [ref]$r); [pscustomobject]@{ L = $r.L; T = $r.T; R = $r.R2; B = $r.B; Left = $r.L -lt $half } }
+        if ([GD.W]::IsWindowVisible($h)) { $r = New-Object GD.W+R; [void][GD.W]::GetWindowRect($h, [ref]$r); [pscustomobject]@{ L = $r.L; T = $r.T; R = $r.Ri; B = $r.B; Left = $r.L -lt $half } }
     }
 }
 function Copies { @(Get-CimInstance Win32_Process -Filter "Name='lumra.exe'" | Where-Object CommandLine -match '\sscreen\s') }

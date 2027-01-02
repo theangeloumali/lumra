@@ -2,6 +2,7 @@
 //! Off, this costs nothing. On, a thread sleeps until Windows writes something down, and there are only windows while there
 //! are banners. What a notification says stays in memory, and only as long as its banner is there.
 use crate::{
+    badge,
     app::app,
     card::{self, Kit, M, W},
     center::{ease, way},
@@ -603,30 +604,76 @@ impl Eye {
     }
 }
 
-/// What is known of Windows' list. There is one while banners are switched on.
+/// What is known of Windows' list. There is one while banners or the badges on the dock are switched on.
 struct Watch {
+    banners: bool,
     known: Option<HashSet<u32>>, // not yet, or the numbers of all notifications that are there
-    stamp: [Option<SystemTime>; 3],
+    calm: Calm,
     asking: bool,
     again: bool,           // something changed while it was asking
     remove: Vec<u32>,      // and these have to go
-    idle: Option<Instant>, // when asking was in vain the last time
     looks: u32,
     ticks: u32,
     _eye: Option<Eye>,
 }
 
-/// Switches banners on or off, as the settings say.
-pub fn apply() {
-    let on = app().cfg().b("notifications.banners", false);
-    if on == WATCH.with_borrow(|w| w.is_some()) {
-        return;
+type Stamp = [Option<SystemTime>; 3];
+
+/// When it is worth asking Windows for its list. Asking makes Windows write to its files itself, so only what changes after an
+/// answer counts, or every look would bring the next one.
+#[derive(Default)]
+struct Calm {
+    stamp: Stamp,     // how the files were once Windows had written the traces of our last look
+    more: bool,       // one more look after a change: something may have come during the first one, and look like our traces
+    vain: u32,        // how many changes in a row were nothing for us
+    last: Option<Instant>,
+}
+
+impl Calm {
+    /// `ago` is how long the last look is ago.
+    fn due(&self, now: &Stamp, ago: Duration) -> bool {
+        let wait = Duration::from_secs(1 << self.vain.min(3)); // in case other programs make Windows write all the time
+        (self.more || *now != self.stamp) && (self.vain == 0 || ago >= wait)
     }
-    if !on {
+
+    fn worth(&self) -> bool {
+        self.due(&notes::stamp(), self.last.map_or(Duration::MAX, |l| l.elapsed()))
+    }
+
+    /// A look begins, because of a change or for another reason.
+    fn begin(&mut self, now: &Stamp) {
+        let change = *now != self.stamp;
+        if !change && !self.more {
+            self.vain = 0; // nobody made Windows write for a while
+        }
+        (self.more, self.last) = (change, Some(Instant::now()));
+    }
+
+    /// It brought something, or not.
+    fn end(&mut self, found: bool) {
+        self.vain = if found { 0 } else { self.vain + self.more as u32 };
+    }
+}
+
+/// Switches banners and badges on or off, as the settings say.
+pub fn apply() {
+    let (on, badges) = (app().cfg().b("notifications.banners", false), badge::apply());
+    if !on && !badges {
         return stop();
     }
-    hush::want(true);
-    WATCH.set(Some(Watch { known: None, stamp: Default::default(), asking: false, again: false, remove: vec![], idle: None, looks: 0, ticks: 0, _eye: Eye::new(notes::place(), app().main) }));
+    let was = WATCH.with_borrow(|w| w.as_ref().map(|w| w.banners));
+    if was == Some(on) {
+        return;
+    }
+    hush::want(on);
+    if !on {
+        clear();
+    }
+    if was.is_some() {
+        WATCH.with_borrow_mut(|w| w.iter_mut().for_each(|w| w.banners = on));
+        return look(vec![]);
+    }
+    WATCH.set(Some(Watch { banners: on, known: None, calm: Default::default(), asking: false, again: false, remove: vec![], looks: 0, ticks: 0, _eye: Eye::new(notes::place(), app().main) }));
     look(vec![]);
 }
 
@@ -647,15 +694,28 @@ fn look(remove: Vec<u32>) {
             w.again = true;
             return;
         }
-        (w.asking, w.again, w.stamp) = (true, false, notes::stamp());
+        (w.asking, w.again) = (true, false);
+        w.calm.begin(&notes::stamp());
         w.looks += 1;
-        notes::news(app().main, w.known.clone(), std::mem::take(&mut w.remove));
+        notes::news(app().main, w.known.clone(), std::mem::take(&mut w.remove), w.banners); // badges alone are no reason to ask the user
     })
 }
 
-/// Something changed in the folder. When that was nothing for us a moment ago, the next `tick` is soon enough.
+/// Something changed in the folder, perhaps only because of us. If it is too early for a look, `tick` comes back to it.
 pub fn nudge() {
-    if WATCH.with_borrow(|w| w.as_ref().is_some_and(|w| w.idle.is_none_or(|i| i.elapsed() > Duration::from_secs(1)))) {
+    if WATCH.with_borrow(|w| w.as_ref().is_some_and(|w| !w.asking && w.calm.worth())) {
+        look(vec![]);
+    }
+}
+
+/// Windows has written all it writes because of our look, and this is how its files are now.
+pub fn settled(stamp: Stamp) {
+    let again = WATCH.with_borrow_mut(|w| {
+        let Some(w) = w else { return false };
+        (w.asking, w.calm.stamp) = (false, stamp);
+        w.again
+    });
+    if again {
         look(vec![]);
     }
 }
@@ -666,8 +726,7 @@ pub fn tick() {
     let due = WATCH.with_borrow_mut(|w| {
         let Some(w) = w else { return false };
         w.ticks += 1;
-        let now = notes::stamp();
-        w.ticks % 30 == 0 || now != w.stamp || now == [None; 3]
+        !w.asking && (w.ticks % 30 == 0 || w.calm.worth() || w.calm.stamp == [None; 3])
     });
     if due {
         look(vec![]);
@@ -685,35 +744,32 @@ fn welcome() -> bool {
 
 /// Windows answered, or refused to.
 pub fn heard(news: Option<News>) {
-    let Some(again) = WATCH.with_borrow_mut(|w| {
-        let w = w.as_mut()?;
-        w.asking = false;
+    let there = WATCH.with_borrow_mut(|w| {
+        let Some(w) = w else { return false };
         let ids = news.as_ref().map(|n| n.ids.clone());
-        w.idle = (w.known == ids).then(Instant::now);
+        w.calm.end(w.known != ids);
         w.known = ids;
-        Some(w.again)
-    }) else {
+        true
+    });
+    if !there {
         return; // switched off meanwhile
-    };
-    if let Some(news) = news {
-        if let Some(h) = HOST.with_borrow(|h| h.clone()) {
-            h.pass();
-            h.queue.borrow_mut().keep(&news.ids);
-            h.arrange();
-        }
-        if !news.new.is_empty() && welcome() && Host::get().and_then(|h| h.add(news.new)).is_err() {
-            clear();
-        }
     }
-    if again {
-        look(vec![]);
+    let Some(news) = news else { return badge::heard(vec![]) };
+    badge::heard(news.waiting);
+    if let Some(h) = HOST.with_borrow(|h| h.clone()) {
+        h.pass();
+        h.queue.borrow_mut().keep(&news.ids);
+        h.arrange();
+    }
+    if !news.new.is_empty() && welcome() && Host::get().and_then(|h| h.add(news.new)).is_err() {
+        clear();
     }
 }
 
 /// Numbers and places for the tests. Never what a notification says or whose it is.
 pub fn describe() -> String {
     let mut t = WATCH.with_borrow(|w| match w {
-        Some(w) => format!("on=true known={} looks={}", w.known.as_ref().map_or("?".into(), |k| k.len().to_string()), w.looks),
+        Some(w) => format!("on={} known={} looks={}", w.banners, w.known.as_ref().map_or("?".into(), |k| k.len().to_string()), w.looks),
         None => "on=false known=? looks=0".into(),
     });
     t += &format!(" quiet={} welcome={}", hush::on(), welcome());
@@ -737,6 +793,39 @@ pub fn describe() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn looking_does_not_bring_the_next_look() {
+        let at = |n: u64| [Some(SystemTime::UNIX_EPOCH + Duration::from_secs(n)), None, None];
+        let (soon, late) = (Duration::ZERO, Duration::from_secs(60));
+        let mut c = Calm { stamp: at(1), ..Default::default() };
+        assert!(!c.due(&at(1), late), "nothing changed");
+        assert!(c.due(&at(2), soon), "something did");
+        c.begin(&at(2));
+        c.end(true);
+        c.stamp = at(3); // our traces
+        assert!(c.due(&at(3), soon), "once more, something may have come meanwhile");
+        c.begin(&at(3));
+        c.end(false);
+        c.stamp = at(4);
+        assert!(!c.due(&at(4), late), "and then it is quiet");
+        assert!(c.due(&at(5), soon), "until the next change, which does not have to wait");
+    }
+
+    #[test]
+    fn others_that_write_all_the_time_cost_little() {
+        let at = |n: u64| [Some(SystemTime::UNIX_EPOCH + Duration::from_secs(n)), None, None];
+        let mut c = Calm::default();
+        for n in 1..9 {
+            c.begin(&at(n * 2));
+            c.end(false);
+            c.stamp = at(n * 2 + 1);
+        }
+        assert!(!c.due(&at(99), Duration::from_secs(7)) && c.due(&at(99), Duration::from_secs(8)));
+        c.more = false;
+        c.begin(&c.stamp.clone());
+        assert_eq!(c.vain, 0, "they stopped");
+    }
 
     fn note(id: u32, app: &str) -> Note {
         Note { id, app: app.into(), name: app.into(), title: format!("Title {id}"), body: "Text".into(), time: notes::now() }

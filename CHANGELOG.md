@@ -4,6 +4,17 @@ The version is in `Cargo.toml` and `signin/Cargo.toml`, and a release has the ta
 
 ## Unreleased
 
+- Everything of 0.2.3 and 0.2.4 below is in it.
+- Updates come from this project, not from the one it was forked from. An update from there would have taken everything in this list away.
+- Moving the mouse along the Dock takes a third less processor time. Only the icons that change are drawn, not all of them.
+- Liquid glass looks only at the strip behind it, which takes a fifth less work while a window moves there, and it is ready 0.2 seconds sooner after the start.
+- While a full-screen app hides the glass, its graphics memory is given back after 10 seconds, about half of what Lumra uses. When the app closes, the glass is frosted for a moment until the liquid one is ready.
+- Opening the app grid, menus and search with liquid glass no longer takes a little more memory each time. Windows never gives back what it keeps for the glass behind a window, so Lumra uses one for everything now.
+- After the start the Dock comes with its icons. It was an empty bar across the screen before, until the list of apps had been read.
+- Badges, and the dot for a newer version, show on the Dock and menu bar of every screen.
+- A click on the Dock icon of an app whose windows are all minimised brings one of them back. The list of windows comes only when the app is in front.
+- An update installs exactly the version you agreed to. When a newer one came out in the meantime, nothing is changed and you can look again.
+- A drive without a change journal is no longer read completely after every start. One with a million files kept a processor core busy for about 20 seconds. The lists of the other drives are brought up to date in the background, so other programs come first, and opening the search brings that back to full speed.
 - Every screen has a menu bar and a Dock, in the size that fits its scaling. Desktop Settings > Screens can put them on one screen only, let each Dock show just the windows on its screen, and make the Dock on the others smaller or larger. A full-screen app only hides what is on its own screen.
 - Windows side by side: Ctrl+Windows+Alt and the arrows move a window to a half or a quarter of the screen, C to the middle, Enter fills the screen and Backspace goes back. Windows that you drag to an edge get the same space around them.
 - Each corner of the screen can show all windows, show the desktop or lock the PC. Both are in Desktop Settings > Windows & Corners.
@@ -22,7 +33,6 @@ The version is in `Cargo.toml` and `signin/Cargo.toml`, and a release has the ta
 - The bin in the Dock can be emptied with a right-click. The menu of an app has what the app offers on the Windows taskbar too, such as a new private window or recent folders.
 - The Dock has the apps that are pinned to the Windows taskbar, in the same order, and follows when they change. Desktop Settings > Dock Apps switches this off.
 - Apps that ask for attention hop in the Dock and keep an orange dot. An admin prompt that waits behind other windows shows as a shield.
-- An open folder belongs to File Explorer in the Dock, also when another shortcut starts the same program. It appeared as "Windows Software Development Kit" when that was installed.
 - A click beside an open menu closes it. In the shadow of the menu nothing happened, and sometimes nowhere.
 - Preview shows PDFs at their right size when Windows makes everything larger. They were zoomed in, and the right and the bottom of each page were missing.
 - A settings file that cannot be read for a moment, or that was saved in an older text encoding, no longer costs the other settings, and the desktop keeps the ones it has until then. The same goes for the apps and folders in the Dock, the sidebar of Files and the list of wallpapers.
@@ -34,16 +44,33 @@ The version is in `Cargo.toml` and `signin/Cargo.toml`, and a release has the ta
 - Files dragged out of an archive arrive also on PCs where Windows shortens the name of the temp folder, such as `RUNNER~1`. Before, Files did not wait for them there, and the archive program could delete them too early.
 - The release script writes its checksums in Windows PowerShell 5.1 too.
 
+## 0.2.4, 1 January 2027
+
+- **Updates from Settings:** Desktop Settings > Lumra looks for a newer version and installs it. Lumra goes online only when you click Check Now or Update, or once a day when you switch that on. What it downloads has to match its checksum, and the earlier version comes back when the new one does not start.
+- File Explorer keeps its name. With a folder in the Start menu, such as that of the Windows SDK, it had the name of that folder.
+- The ⌘ menu has Software Update..., and a blue dot beside ⌘ tells when a newer version waits.
+- The Windows key closes Windows' own Start menu when that is open, for example after a full-screen game put itself away. Before, all apps opened beside it.
+
+## 0.2.3, 1 January 2027
+
+- **Badges on Dock icons:** a red number shows how many notifications of an app came since you last had it in front. Settings > Dock switches it off.
+- **A welcome window** after installing, and a list of what is new after each update.
+- **Desktop Settings > Lumra** shows the version, what is new, and uninstalls. The download is no longer needed for that. Uninstalling also removes `badges.txt` and `welcome.txt`.
+- One click on a Dock icon brings all windows of the app to the front. A click on the app in front lists its windows.
+- The icons on the desktop stay in place when hiding of the Dock is switched, with the Dock at the bottom.
+- Lumra's own banners no longer read Windows' list of notifications every second while nothing new comes.
+- Installing and uninstalling no longer stumble over the Lumra of somebody else who is signed in on the same PC.
+
 ## 0.2.2, 31 December 2026
 
-- Clicks beside and above the Dock reach the windows and the desktop below it.
-- A hidden Dock stays while the mouse rests on it.
-- Task Manager and other programs that run as administrator can be minimized and brought back from the Dock.
+- Clicks above and beside the Dock reach your windows and the desktop.
+- A hidden Dock stays while the mouse rests on it, also on a slow PC.
+- Task Manager and other programs that run as administrator work from the Dock.
 
 ## 0.2.1, 31 December 2026
 
-- The Dock and the Island appear when a full-screen window from before the start closes.
-- The edges and letters of a window stay smooth while it bends into the Dock.
+- The Dock and the Island come back when something covered the whole screen while Lumra started.
+- The genie effect keeps the edges and letters of a window smooth.
 
 ## 0.2.0, 30 December 2026
 

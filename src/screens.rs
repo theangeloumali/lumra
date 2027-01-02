@@ -15,6 +15,7 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::Gdi::*,
+        System::DataExchange::COPYDATASTRUCT,
         UI::{HiDpi::*, WindowsAndMessaging::*},
     },
     core::*,
@@ -144,6 +145,10 @@ pub fn title(n: usize) -> Vec<u16> {
 
 pub fn window(n: usize) -> Option<HWND> {
     unsafe { FindWindowW(w!("LumraWindow"), PCWSTR(title(n).as_ptr())) }.ok().filter(|h| !h.is_invalid())
+}
+
+pub fn others() -> Vec<HWND> {
+    COPIES.with_borrow(|c| c.iter().filter_map(|(s, _)| window(s.n)).collect())
 }
 
 pub fn pass(command: usize, l: isize) -> bool {
@@ -318,6 +323,19 @@ pub fn describe() -> String {
     }
     COPIES.with_borrow(|c| c.iter().for_each(|(s, child)| t += &format!("copy {}={}\n", s.n, child.id())));
     t
+}
+
+pub fn send_text(to: HWND, text: &str) {
+    let d = COPYDATASTRUCT { dwData: 0, cbData: text.len() as u32, lpData: text.as_ptr() as *mut _ };
+    let _ = unsafe { SendMessageTimeoutW(to, WM_COPYDATA, WPARAM(0), LPARAM(&d as *const _ as isize), SMTO_ABORTIFHUNG, 300, None) };
+}
+
+pub unsafe fn sent_text(l: LPARAM) -> String {
+    let d = unsafe { &*(l.0 as *const COPYDATASTRUCT) };
+    if d.cbData == 0 || d.lpData.is_null() {
+        return String::new();
+    }
+    String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(d.lpData as *const u8, d.cbData as usize) }).into()
 }
 
 #[cfg(test)]

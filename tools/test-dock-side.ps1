@@ -42,8 +42,8 @@ function Drag($x1, $y1, $x2, $y2) {
     foreach ($i in 1..20) { $p = (1 - [math]::Cos([math]::PI * $i / 20)) / 2; Send dock 0x200 ([int]($x1 + ($x2 - $x1) * $p)) ([int]($y1 + ($y2 - $y1) * $p)) 1; Pause-Ms 10 }
     Pause-Ms 250 }
 function Drop($x, $y) { Send dock 0x202 $x $y; [void](Wait { -not (Seen 'lifted icon') } 1500); [void][DS.W]::PostMessage((Win dock), 0x2A3, [IntPtr]0, [IntPtr]0); Pause-Ms 350 }
-# The menu of the dock itself, opened by a right click on the line in front of the bin.
-function Own-Menu { $t = @(Tiles); $at = 1..($t.Count - 1) | Sort-Object { [math]::Abs($t[$_].X - $t[$_ - 1].X) + [math]::Abs($t[$_].Y - $t[$_ - 1].Y) } | Select-Object -Last 1; $a, $b = $t[$at - 1], $t[$at]; Send dock 0x205 ([int](($a.X + $b.X) / 2)) ([int](($a.Y + $b.Y) / 2)); [void](Wait { Seen menu } 1500); Pause-Ms 100 }
+# The menu of the dock itself, opened by a right click on the line: it stands in the last wide gap, before the folders and the bin.
+function Own-Menu { $t = @(Tiles); $gap = { param($i) [math]::Abs($t[$i].X - $t[$i - 1].X) + [math]::Abs($t[$i].Y - $t[$i - 1].Y) }; $n = 1..($t.Count - 1) | Sort-Object { & $gap $_ } | Select-Object -Last 1; $a, $b = $t[$n - 1], $t[$n]; Send dock 0x205 ([int](($a.X + $b.X) / 2)) ([int](($a.Y + $b.Y) / 2)); [void](Wait { Seen menu } 1500); Pause-Ms 100 }
 # Its rows: hiding, a line, the title, then Left, Bottom and Right.
 function Move-To($side) { Own-Menu; $r = Place menu; $y = @{ left = 79.5; bottom = 104.5; right = 129.5 }[$side]; Send menu 0x202 ($r.L + 60) ([int]($r.T + $y * $k)); Pause-Ms 700 }
 function Shot($name, $x, $y, $w, $h) {
@@ -62,6 +62,7 @@ try {
     $old = @((Tiles).Name)
     $form = New-Object Windows.Forms.Form; $form.Text = 'test window'; $form.StartPosition = 'Manual'; $form.AutoScaleMode = 'None'; $form.BackColor = [Drawing.Color]::FromArgb(255, 220, 40); $form.SetBounds(620, 220, 700, 500); $form.Show(); $form.Activate(); Pause-Ms 700
     $bar = (Place bar).B; $start = @(Tiles); $free = Room; $own = @($start | Where-Object { $_.Name -notin $old })[0].Name
+    if (-not $own) { throw 'another PowerShell window is open, so the test window has no icon of its own: close it, or run this with a copy of powershell.exe' }
     Check 'it starts at the bottom' (@($start.Y | Sort-Object -Unique).Count -eq 1 -and $start[0].Y -gt $sh - 80 -and (Saved side) -eq '"bottom"') "windows have $(Say $free)"
     foreach ($side in 'left', 'right') {
         $left = $side -eq 'left'; Move-To $side; $t = @(Tiles); $d = Place dock; $r = Room; $x = $t[0].X
@@ -79,7 +80,7 @@ try {
 
         [void](Wait { $q = @(Tiles); $q[1].Y -eq $t[1].Y -and $q[3].Y -eq $t[3].Y } 4000) # at rest again
         $was = Pins; Drag $x $t[1].Y $x $t[3].Y; $to = @(Tiles)[1].To; $g = Seen 'lifted icon'; Drop $x $t[3].Y; $now = Pins
-        Check "${side}: an icon can be dragged to another place" ($g -and $to -eq 'Pin(2)' -and $now -eq (($was -split ' ')[1, 2, 0, 3] -join ' ')) "$was, then $now"
+        Check "${side}: an icon can be dragged to another place" ($g -and $to -eq 'Pin(2)' -and $now -eq ((@(1, 2, 0) + 3..(($was -split ' ').Count - 1) | ForEach-Object { ($was -split ' ')[$_] }) -join ' ')) "$was, then $now"
         $far = $(if ($left) { $x + 260 } else { $x - 260 }); Drag $x $t[2].Y $far $t[2].Y; $to = @(Tiles)[2].To; Shot "$side-remove" $sx 0 520 $sh
         [void][DS.W]::PostMessage((Win dock), 0x312, [IntPtr]1, [IntPtr]0); [void](Wait { -not (Seen 'lifted icon') }); Drop $far $t[2].Y
         Check "${side}: far from the edge it says that it will be removed, and Escape puts it back" ($to -eq 'Gone' -and (Pins) -eq $now) $to

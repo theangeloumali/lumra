@@ -3,6 +3,7 @@ use crate::{
     app::{App, app},
     appbar,
     apps::{self, Entry},
+    badge,
     behind::Behind,
     cfg, deeds,
     edge::Edge,
@@ -12,7 +13,7 @@ use crate::{
     icons::{self, APPS, BIN, Icons},
     menu::{At, Item},
     pace::Pace,
-    pinned, screens,
+    pinned, places, screens,
     side::{Floor, SIDES, Side, whole},
     stack::{self, Stack},
     sys, taskbar, tasks, trace,
@@ -23,6 +24,7 @@ use std::{
     collections::HashMap,
     f32::consts::PI,
     fs,
+    ops::Range,
     path::PathBuf,
     rc::Rc,
     time::Instant,
@@ -41,6 +43,7 @@ use windows_numerics::Vector2;
 const STEP: u32 = WM_APP + 2; // the next screen refresh, see pace.rs
 const LINGER: usize = 1;
 const LOOK: usize = 2;
+const GATHER: usize = 3;
 const ESCAPE: i32 = 1; // the Escape key, ours only while an icon is dragged
 
 #[derive(Clone)]
@@ -59,6 +62,7 @@ pub struct Dock {
     tiles: RefCell<Vec<Tile>>,
     pub icons: Icons,
     art: RefCell<Option<Art>>,
+    drawn: RefCell<Option<Drawn>>,
     floor: Cell<Floor>,       // the screen, seen from where the dock stands
     room: Cell<(f32, f32)>,   // the part of that edge it can have
     aim: Cell<f32>,           // where the mouse really is, along that edge
@@ -66,7 +70,9 @@ pub struct Dock {
     inside: Cell<bool>,
     real: Cell<bool>,    // moved by a person, not by a test
     waking: Cell<bool>,  // the mouse rests at the edge of the screen
+    reserved: Cell<Option<Option<(u32, i32)>>>, // the edge and strip that windows leave free, once that is known
     linger: Cell<bool>,  // stays a moment after the mouse left
+    coming: RefCell<(Vec<HWND>, u32)>, // windows of an app on their way to the front, and how often to look after them
     held: Cell<bool>,    // its own menu is open
     grow: Cell<f32>,     // 0 = resting, 1 = fully magnified
     shown: Cell<f32>,    // 1 = on screen, 0 = slid away
@@ -154,6 +160,7 @@ struct Art {
     scale: f32,
     light: bool,
     labels: HashMap<String, Sprite>,
+    badges: HashMap<(String, bool), Sprite>, // for an icon at rest, and one as large as it gets
 }
 
 /// How wide the plate of a name is.
@@ -161,6 +168,7 @@ fn label_width(g: &Gfx, name: &str, s: f32) -> Result<f32> {
     Ok((text_width(g, &g.font(13.0 * s, 500)?, name)? + 22.0 * s).ceil())
 }
 const LABEL: f32 = 25.0; // its height
+const BADGE: f32 = 0.42; // how high a badge is, as a part of its icon
 const LONGEST: f32 = 300.0; // beside an icon, where a longer name ends in dots
 
 impl Art {
@@ -175,7 +183,7 @@ impl Art {
             })
         };
         let (w, h) = if upright { (z.plate(), long.ceil()) } else { (long.ceil(), z.plate()) };
-        Ok(Self { plate: g.sprite(w as i32, h as i32, |rt| panel_edge(rt, w, h, radius, light))?, dot: dot(1.9 * scale, App::ink_on(light, 0.75))?, front: dot(2.4 * scale, App::ink_on(light, 0.75))?, behind: dot(1.9 * scale, App::ink_on(light, 0.32))?, asks: dot(2.8 * scale, rgba(1.0, 0.58, 0.0, 1.0))?, radius, scale, light, labels: HashMap::new() })
+        Ok(Self { plate: g.sprite(w as i32, h as i32, |rt| panel_edge(rt, w, h, radius, light))?, dot: dot(1.9 * scale, App::ink_on(light, 0.75))?, front: dot(2.4 * scale, App::ink_on(light, 0.75))?, behind: dot(1.9 * scale, App::ink_on(light, 0.32))?, asks: dot(2.8 * scale, rgba(1.0, 0.58, 0.0, 1.0))?, radius, scale, light, labels: HashMap::new(), badges: HashMap::new() })
     }
 
     /// A name on a small plate. Drawn when it is first needed, then kept.
@@ -198,6 +206,33 @@ impl Art {
             text(rt, &f, name, rect(8.0 * s, 0.0, w - 8.0 * s, h), &brush(rt, fg)?, Align::Center);
             Ok(())
         })
+    }
+
+    /// Draws the badge with this text, unless it is there already. `icon` is the size of the icon it is for.
+    fn want_badge(&mut self, g: &Gfx, t: &str, large: bool, icon: f32) -> Result<()> {
+        let key = (t.to_string(), large);
+        if !self.badges.contains_key(&key) {
+            let (h, f) = ((icon * BADGE).round(), g.font(icon * BADGE * 0.68, 600)?);
+            let w = (text_width(g, &f, t)? + h * 0.55).ceil().max(h);
+            let s = g.sprite(w as i32, h as i32, |rt| unsafe {
+                let rr = D2D1_ROUNDED_RECT { rect: rect(0.0, 0.0, w, h), radiusX: h / 2.0, radiusY: h / 2.0 };
+                rt.FillRoundedRectangle(&rr, &brush(rt, rgba(0.93, 0.20, 0.18, 1.0))?);
+                text(rt, &f, t, rect(0.0, 0.0, w, h), &brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?, Align::Center);
+                Ok(())
+            })?;
+            self.badges.insert(key, s);
+        }
+        Ok(())
+    }
+
+    /// Puts a badge on the upper right corner of an icon. `out` is how far it may stand out of it.
+    fn put_badge(&self, to: &Canvas, t: &str, (x, y, s): (f32, f32, f32), rest: f32, out: f32) {
+        let Some(b) = self.badges.get(&(t.to_string(), s > rest + 0.5)) else { return };
+        let h = if s > rest + 0.5 { s * BADGE } else { b.height() };
+        let (w, out) = (b.width() * h / b.height(), out.min(s * 0.1));
+        let (l, t) = (x + s + out - w, y - out);
+        // At rest whole pixels keep the number sharp.
+        if s > rest + 0.5 { to.put(b, l, t, w, h) } else { to.put(b, l.round(), t.round(), w, h) }
     }
 
     /// Puts finished pictures in their places. No shape or text is drawn here, which keeps a frame short.
@@ -279,11 +314,37 @@ enum Dot {
 }
 
 /// What there is to see of icon `i`: where it starts and how large it is, how high it hops, and its dot.
+#[derive(Clone, Copy, PartialEq)]
 struct Shown {
     i: usize,
     at: (f32, f32),
     hop: f32,
     dot: Option<Dot>,
+    badge: usize,
+}
+
+struct Drawn {
+    corner: (i32, i32),
+    base: f32,
+    ends: [f32; 4],
+    icons: Vec<Shown>,
+    name: Option<(usize, D2D_RECT_F)>,
+}
+
+impl Drawn {
+    fn changed(&self, old: &Self, v: &View, beyond: f32) -> Option<Range<i32>> {
+        if (self.corner, self.base, self.icons.len()) != (old.corner, old.base, old.icons.len()) || self.ends[2..] != old.ends[2..] {
+            return None;
+        }
+        let icon = |s: &Shown| (s.at.0 - v.from - beyond, s.at.0 + s.at.1 - v.from + beyond);
+        let divider = |x: f32| (x - v.from - 2.0, x - v.from + 2.0);
+        let name = |(_, r): (usize, D2D_RECT_F)| if v.floor.side.upright() { (r.top, r.bottom) } else { (r.left, r.right) };
+        let icons = self.icons.iter().zip(&old.icons).filter(|(a, b)| a != b).flat_map(|(a, b)| [icon(a), icon(b)]);
+        let dividers = self.ends[..2].iter().zip(&old.ends[..2]).filter(|(a, b)| a != b).flat_map(|(a, b)| [divider(*a), divider(*b)]);
+        let names = [self.name, old.name].into_iter().flatten().filter(|_| self.name != old.name).map(name);
+        let all = icons.chain(dividers).chain(names).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+        Some(all.map_or(0..0, |(l, r)| l.floor() as i32 - 2..r.ceil() as i32 + 2))
+    }
 }
 
 /// Where everything lies in one picture of the dock. The places given to it are those along the edge of the screen.
@@ -417,6 +478,14 @@ fn lands_on((x, up): (f32, f32), (l, r): (f32, f32), z: &Size) -> bool {
     x >= l && x < r && up <= z.gap + z.plate()
 }
 
+fn strip(side: Side, along: Range<i32>, s: &Surface) -> RECT {
+    if side.upright() {
+        RECT { left: 0, top: along.start.clamp(0, s.h), right: s.w, bottom: along.end.clamp(0, s.h) }
+    } else {
+        RECT { left: along.start.clamp(0, s.w), top: 0, right: along.end.clamp(0, s.w), bottom: s.h }
+    }
+}
+
 /// How large the picture of the dock has to be when its glass is this `long` and `high` is the largest `Size::height`.
 /// Beside the icons it is as wide as the widest `name`.
 fn picture(side: Side, z: &Size, long: f32, high: f32, name: f32, room: (f32, f32), s: f32) -> (i32, i32) {
@@ -508,6 +577,7 @@ impl Dock {
             tiles: Default::default(),
             icons: Icons::new(hwnd),
             art: Default::default(),
+            drawn: Default::default(),
             floor: Default::default(),
             room: Default::default(),
             aim: Default::default(),
@@ -515,7 +585,9 @@ impl Dock {
             inside: Default::default(),
             real: Default::default(),
             waking: Default::default(),
+            reserved: Default::default(),
             linger: Default::default(),
+            coming: Default::default(),
             held: Default::default(),
             grow: Default::default(),
             shown: Cell::new(1.0),
@@ -588,15 +660,24 @@ impl Dock {
             taskbar::restore();
         }
         if a.trying.get() {
-        } else if self.autohide() {
-            appbar::release(self.hwnd);
         } else {
             let edge = match side {
                 Side::Bottom => ABE_BOTTOM,
                 Side::Left => ABE_LEFT,
                 Side::Right => ABE_RIGHT,
             };
-            appbar::reserve(self.hwnd, edge, self.strip());
+            let bar = (!self.autohide()).then(|| (edge, self.strip()));
+            let change = || match bar {
+                Some((edge, strip)) => Some(appbar::reserve(self.hwnd, edge, strip)),
+                None => {
+                    appbar::release(self.hwnd);
+                    None
+                }
+            };
+            // Not at the start: the icons lie where the taskbar left them room. And not at the sides, where whole columns
+            // of them would lie under the dock: Windows moves all of them over then.
+            let low = |b: Option<(u32, i32)>| b.is_none_or(|b| b.0 == ABE_BOTTOM);
+            if self.reserved.replace(Some(bar)).is_some_and(|was| was != bar && low(was) && low(bar)) && screens::first() { places::keep(change) } else { change(); }
         }
         if !a.trying.get() {
             self.icons.renew();
@@ -665,7 +746,7 @@ impl Dock {
 
     /// Switches the windows on or off. A hidden dock costs nothing, not even its blur.
     fn appear(&self) {
-        let on = !self.covered.get() && self.shown.get() > 0.0;
+        let on = can_be_seen(self.covered.get(), self.shown.get(), self.tiles.borrow().len());
         if on == self.visible.replace(on) && on {
             return;
         }
@@ -886,7 +967,11 @@ impl Dock {
         }
         self.take(v);
         self.fit()?;
-        self.render()
+        self.render()?;
+        if !self.visible.get() {
+            self.appear();
+        }
+        Ok(())
     }
 
     /// Finds the apps that run without a window. One that is not pinned stays in the dock then, as long as it was seen open.
@@ -961,6 +1046,7 @@ impl Dock {
         let (w, h) = picture(side, &z, ends[ends.len() - 1] - ends[ends.len() - 2], self.sized(0).height(), name, room, a.scale);
         if self.surf.borrow().as_ref().is_none_or(|s| s.w != w || s.h != h) {
             *self.surf.borrow_mut() = Some(Surface::new(&a.gfx, self.hwnd, w, h)?);
+            self.drawn.take();
         }
         Ok(())
     }
@@ -1001,6 +1087,11 @@ impl Dock {
     }
 
     fn render(&self) -> Result<()> {
+        self.drawn.take();
+        self.frame()
+    }
+
+    fn frame(&self) -> Result<()> {
         let t = Instant::now();
         let r = self.paint();
         trace::note("frame", t, self.mouse.get().unwrap_or(-1.0));
@@ -1080,27 +1171,59 @@ impl Dock {
         let p = View { floor: under, from: 0.0, ..view }.area((l, r), (0.0, z.plate()));
         self.glass.shape(p.left, p.top, p.right - p.left, p.bottom - p.top, art.radius)?;
         trace::note("glass", t, 0.0);
-        let to = surf.canvas();
         let lifted = self.held_at().filter(|_| self.lifted());
-        let all = tiles.iter().enumerate().filter(|(i, _)| Some(*i) != lifted).map(|(i, t)| Shown {
+        let icons = tiles.iter().enumerate().filter(|(i, _)| Some(*i) != lifted).map(|(i, t)| Shown {
             i,
             at: pos[i],
             hop: self.bounce.borrow().get(&t.entry.id).map_or(0.0, |b| b.height() * z.icon * 0.44),
             dot: dot(t, a.active.get(), self.calls.borrow().wait_for(t), self.behind.has(&t.entry.id)),
-        });
-        art.draw(&to, &view, ends, all, |i, x, y, s| self.icons.paint(&to, &tiles[i].entry.id, x, y, s));
-        trace::note("last icon", t0, pos[pos.len() - 1].0);
+            badge: badge::of(&t.entry.id),
+        }).collect::<Vec<_>>();
+        let badges: Vec<Option<String>> = tiles.iter().map(|t| Some(badge::of(&t.entry.id)).filter(|n| *n > 0).map(badge::text)).collect();
+        for t in badges.iter().flatten() {
+            art.want_badge(&a.gfx, t, false, z.icon)?;
+            art.want_badge(&a.gfx, t, true, z.icon * z.mag)?;
+        }
+        let end = pos[pos.len() - 1].0;
         *self.boxes.borrow_mut() = pos;
-        if let (true, Some(i)) = (self.inside.get() && !self.lifted(), self.hit()) {
-            let s = art.label(&a.gfx, &tiles[i].entry.name, self.longest())?;
-            let (w, h) = (s.width(), s.height());
-            let (l, t) = view.label(self.boxes.borrow()[i], (w, h), a.scale);
-            to.put(s, l, t, w, h);
+        let name = match self.hit().filter(|_| self.inside.get() && !self.lifted()) {
+            Some(i) => {
+                let s = art.label(&a.gfx, &tiles[i].entry.name, self.longest())?;
+                let (w, h) = (s.width(), s.height());
+                let (l, t) = view.label(self.boxes.borrow()[i], (w, h), a.scale);
+                Some((i, D2D_RECT_F { left: l, top: t, right: l + w, bottom: t + h }))
+            }
+            None => None,
+        };
+        let now = Drawn { corner: (x, y), base: view.base, ends, icons, name };
+        let part = self.drawn.take().and_then(|old| now.changed(&old, &view, z.space)).map(|p| strip(floor.side, p, surf));
+        if part.is_some_and(|p| p.right <= p.left || p.bottom <= p.top) {
+            *self.drawn.borrow_mut() = Some(now);
+            return Ok(());
+        }
+        let to = part.map_or_else(|| surf.canvas(), |p| surf.canvas().only(p));
+        art.draw(&to, &view, ends, now.icons.iter().copied(), |i, x, y, s| {
+            self.icons.paint(&to, &tiles[i].entry.id, x, y, s);
+            if let Some(t) = &badges[i] {
+                art.put_badge(&to, t, (x, y, s), z.icon, z.space * 0.5);
+            }
+        });
+        trace::note("last icon", t0, end);
+        if let Some((i, r)) = now.name {
+            to.put(art.label(&a.gfx, &tiles[i].entry.name, self.longest())?, r.left, r.top, r.right - r.left, r.bottom - r.top);
         }
         let t = Instant::now();
-        let r = surf.present(x, y, 255);
+        let r = part.map_or_else(|| surf.present(x, y, 255), |p| surf.patch(p));
         trace::note("present", t, 0.0);
+        *self.drawn.borrow_mut() = r.is_ok().then_some(now);
         r
+    }
+
+    /// The number on an icon changed.
+    pub fn badged(&self) {
+        if !self.covered.get() {
+            let _ = self.render();
+        }
     }
 
     /// The icon at the mouse.
@@ -1152,7 +1275,7 @@ impl Dock {
                 self.mouse.set(None);
             }
         }
-        let _ = self.render();
+        let _ = self.frame();
         self.appear();
         self.look_for_mouse();
         if ended {
@@ -1371,12 +1494,17 @@ impl Dock {
             }
         }
         let front = app().active.get();
-        let next = next_window(&wins, front, |h| self.calls.borrow().0.contains_key(&(h.0 as isize)));
-        match next {
+        let calling = self.calls.borrow().among(&wins);
+        match chosen(&wins, front, in_front()) {
             _ if id == APPS => crate::show_apps(),
             _ if id == BIN => apps::open("shell:RecycleBinFolder"),
-            Some(h) if wins.len() == 1 && h == front => if unsafe { IsIconic(front) }.as_bool() { apps::activate(front) } else { apps::minimise(front) },
-            Some(h) => apps::activate(h),
+            _ if calling.is_some() => calling.into_iter().for_each(apps::activate),
+            Some(_) if wins.len() == 1 => if unsafe { IsIconic(front) }.as_bool() { apps::activate(front) } else { apps::minimise(front) },
+            Some(_) => { let _ = self.context(i); } // it is in front already, so its windows are there to choose from
+            None if !wins.is_empty() => {
+                *self.coming.borrow_mut() = (apps::activate_all(&wins), 30);
+                unsafe { SetTimer(Some(self.hwnd), GATHER, 15, None) };
+            }
             None => {
                 apps::open(&id);
             }
@@ -1495,7 +1623,8 @@ impl Dock {
             let hop = self.bounce.borrow().get(&t.entry.id).map_or(String::new(), |b| format!(" | hops={:.2}", b.height()));
             let behind = if t.wins.is_empty() && self.behind.has(&t.entry.id) { " | background" } else { "" };
             let asks = if self.calls.borrow().wait_for(t) { " | asks" } else { "" };
-            format!("{} | {} | pinned={} | x={x:.0} y={y:.0}{held}{hop}{behind}{asks} | windows={}", t.entry.name, t.entry.id, t.pinned, t.wins.len())
+            let badge = Some(badge::of(&t.entry.id)).filter(|n| *n > 0).map_or(String::new(), |n| format!(" | badge={n}"));
+            format!("{} | {} | pinned={} | x={x:.0} y={y:.0}{held}{hop}{behind}{badge}{asks} | windows={}", t.entry.name, t.entry.id, t.pinned, t.wins.len())
         };
         tiles.iter().enumerate().map(line).collect::<Vec<_>>().join("\n")
     }
@@ -1517,11 +1646,12 @@ fn dot(t: &Tile, active: HWND, asks: bool, behind: bool) -> Option<Dot> {
     }
 }
 
-fn next_window(wins: &[HWND], front: HWND, asks: impl Fn(HWND) -> bool) -> Option<HWND> {
-    if let Some(h) = wins.iter().find(|h| asks(**h)) {
-        return Some(*h);
-    }
-    if wins.contains(&front) { wins.last().copied() } else { wins.first().copied() }
+fn chosen(wins: &[HWND], last: HWND, front: HWND) -> Option<HWND> {
+    Some(last).filter(|h| wins.contains(h) && (wins.len() == 1 || *h == front))
+}
+
+fn can_be_seen(covered: bool, shown: f32, icons: usize) -> bool {
+    !covered && shown > 0.0 && icons > 0
 }
 
 fn in_front() -> HWND {
@@ -1533,6 +1663,10 @@ fn in_front() -> HWND {
 struct Calls(HashMap<isize, bool>);
 
 impl Calls {
+    fn among(&self, wins: &[HWND]) -> Option<HWND> {
+        wins.iter().copied().find(|h| self.0.contains_key(&(h.0 as isize)))
+    }
+
     fn add(&mut self, window: isize) -> bool {
         if self.0.contains_key(&window) {
             return false;
@@ -1737,6 +1871,17 @@ impl Win for Dock {
                 self.step();
                 self.pace.done();
             }
+            WM_TIMER if w.0 == GATHER => {
+                let (up, left) = self.coming.take();
+                let done = left == 0 || apps::gather(&up);
+                if !done {
+                    *self.coming.borrow_mut() = (up, left - 1);
+                } else {
+                    unsafe {
+                        let _ = KillTimer(Some(h), GATHER);
+                    }
+                }
+            }
             WM_TIMER if w.0 == LOOK => {
                 unsafe {
                     let _ = KillTimer(Some(h), LOOK);
@@ -1806,15 +1951,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_empty_dock_is_not_shown_while_the_apps_are_still_read() {
+        assert!(!can_be_seen(false, 1.0, 0), "only an empty bar would be there");
+        assert!(can_be_seen(false, 1.0, 3));
+        assert!(!can_be_seen(true, 1.0, 3), "behind a full screen app");
+        assert!(!can_be_seen(false, 0.0, 3), "hidden at the edge");
+    }
+
+    #[test]
     fn a_click_opens_the_window_that_asks() {
         let w = [1, 2, 3].map(|n| HWND(n as *mut _));
-        let other = HWND(9 as *mut _);
-        let nobody = |_: HWND| false;
-        assert_eq!(next_window(&w, other, nobody), Some(w[0]));
-        assert_eq!(next_window(&w, w[0], nobody), Some(w[2]), "one by one");
-        assert_eq!(next_window(&w, other, |h| h == w[1]), Some(w[1]));
-        assert_eq!(next_window(&w, w[0], |h| h == w[1]), Some(w[1]));
-        assert_eq!(next_window(&[], other, nobody), None);
+        let mut calls = Calls::default();
+        assert_eq!(calls.among(&w), None);
+        calls.add(2);
+        assert_eq!(calls.among(&w), Some(w[1]));
+        assert_eq!(calls.among(&w[2..]), None, "another app asks");
     }
 
     #[test]
@@ -2192,7 +2343,7 @@ mod tests {
                 let v = View { floor: Floor { side, w: w as f32, h: h as f32 }, from: from as f32, base: base(&z, 1.0, s), z: &z };
                 let surf = Surface::new(&g, HWND::default(), w, h).unwrap();
                 let to = surf.canvas();
-                let shown = (0..n).map(|i| Shown { i, at: boxes[i], hop: if busy && i == 1 { z.icon * 0.44 } else { 0.0 }, dot: [None, Some(Dot::Open), None, Some(Dot::Front), None, None, Some(Dot::Open), Some(Dot::Open), None][i] });
+                let shown = (0..n).map(|i| Shown { i, at: boxes[i], hop: if busy && i == 1 { z.icon * 0.44 } else { 0.0 }, dot: [None, Some(Dot::Open), None, Some(Dot::Front), None, None, Some(Dot::Open), Some(Dot::Open), None][i], badge: 0 });
                 art.draw(&to, &v, ends, shown, |i, x, y, s| to.put(&icons[i], x, y, s, s));
                 if busy {
                     let t = art.label(&g, names[5], most).unwrap();
@@ -2235,6 +2386,78 @@ mod tests {
             let mut out = format!("P6 {} {} 255\n", sw * 2, sh * 2).into_bytes();
             out.extend(all.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
             fs::write(p, out).unwrap();
+        }
+    }
+
+    #[test]
+    fn only_an_app_that_is_really_in_front_lists_its_windows() {
+        let w = |n: isize| HWND(n as *mut _);
+        let (two, desktop) = ([w(1), w(2)], w(9));
+        assert_eq!(chosen(&two, w(1), w(1)), Some(w(1)));
+        assert_eq!(chosen(&two, w(1), desktop), None, "both were minimised, or the desktop was clicked: they come to the front");
+        assert_eq!(chosen(&two[..1], w(1), desktop), Some(w(1)), "the only one goes and comes");
+        assert_eq!(chosen(&two, w(5), w(5)), None);
+    }
+
+    #[test]
+    fn a_part_drawn_anew_is_the_same_picture() {
+        let g = Gfx::new().unwrap();
+        g.use_font("Inter");
+        let (s, n, c) = (1.5, 16, sizes(40.0, 1.5, 6.0));
+        let icon = g.sprite(90, 90, |rt| unsafe {
+            rt.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: 45.0, Y: 45.0 }, radiusX: 44.0, radiusY: 40.0 }, &brush(rt, rgba(0.9, 0.5, 0.2, 0.8))?);
+            Ok(())
+        }).unwrap();
+        for side in ALL {
+            let (f, room) = (Floor { side, w: 2400.0, h: 1500.0 }, if side.upright() { (40.0, 1500.0) } else { (0.0, 2400.0) });
+            let z = Size::of(n, &c, s, room.1 - room.0, side.upright());
+            let row = rest(n, 9, 3, &z, room);
+            let mut art = Art::new(&g, &z, row[n + 3] - row[n + 2], side.upright(), 0.0, s, false).unwrap();
+            art.want_badge(&g, "3", false, z.icon).unwrap();
+            art.want_badge(&g, "3", true, z.icon * z.mag).unwrap();
+            let (w, h) = picture(side, &z, row[n + 3] - row[n + 2], Size::of(0, &c, s, room.1 - room.0, side.upright()).height(), 200.0, room, s);
+            let (from, corner) = corner(f, room, w, h);
+            let v = View { floor: Floor { side, w: w as f32, h: h as f32 }, from: from as f32, base: base(&z, 1.0, s), z: &z };
+            let frame = |k: usize, art: &mut Art| {
+                let m = row[2] + (row[n - 3] - row[2]) * (k as f32 / 23.0);
+                let (boxes, ends) = spread(&row, &z, Some((m, (k as f32 / 4.0).min(1.0))));
+                let icons = (0..n).map(|i| Shown { i, at: boxes[i], hop: if i == 12 && k > 15 { k as f32 } else { 0.0 }, dot: (i == k / 6 || i == 14).then_some(Dot::Open), badge: if i == 11 && k > 8 || i == 5 { 3 } else { 0 } }).collect();
+                let name = (k != 7).then(|| {
+                    let i = hit(m, &boxes, 9, 3, z.space).unwrap_or(3);
+                    let t = art.label(&g, ["Files", "Browser", "A longer name"][i % 3], 200.0).unwrap();
+                    let (w, h) = (t.width(), t.height());
+                    let (l, t) = v.label(boxes[i], (w, h), s);
+                    (i, D2D_RECT_F { left: l, top: t, right: l + w, bottom: t + h })
+                });
+                Drawn { corner, base: v.base, ends, icons, name }
+            };
+            let draw = |to: &Canvas, d: &Drawn, art: &mut Art| {
+                art.draw(to, &v, d.ends, d.icons.iter().copied(), |i, x, y, s| {
+                    to.put(&icon, x, y, s, s);
+                    if d.icons[i].badge > 0 {
+                        art.put_badge(to, "3", (x, y, s), z.icon, z.space * 0.5);
+                    }
+                });
+                if let Some((i, r)) = d.name {
+                    to.put(art.label(&g, ["Files", "Browser", "A longer name"][i % 3], 200.0).unwrap(), r.left, r.top, r.right - r.left, r.bottom - r.top);
+                }
+            };
+            let (kept, whole) = (Surface::new(&g, HWND::default(), w, h).unwrap(), Surface::new(&g, HWND::default(), w, h).unwrap());
+            let (mut old, mut parts, mut drawn) = (None::<Drawn>, 0, 0);
+            for k in (0..24).chain([23]) {
+                let now = frame(k, &mut art);
+                let part = old.as_ref().and_then(|o| now.changed(o, &v, z.space)).map(|p| strip(side, p, &kept));
+                if let Some(p) = part {
+                    parts += 1;
+                    drawn += (p.right - p.left) * (p.bottom - p.top);
+                }
+                draw(&part.map_or_else(|| kept.canvas(), |p| kept.canvas().only(p)), &now, &mut art);
+                draw(&whole.canvas(), &now, &mut art);
+                assert!(kept.pixels() == whole.pixels(), "{side:?}, picture {k}, part {part:?}");
+                old = Some(now);
+            }
+            assert!(frame(23, &mut art).changed(&old.unwrap(), &v, z.space) == Some(0..0), "nothing moved");
+            assert!(parts > 15 && (drawn / parts) as f32 / ((w * h) as f32) < 0.7, "{side:?}: {parts} parts of {}% each", drawn / parts * 100 / (w * h));
         }
     }
 

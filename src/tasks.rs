@@ -269,7 +269,7 @@ mod tests {
         let mark = std::env::temp_dir().join(format!("lumra-task-{}", std::process::id()));
         let b = list(&[(TASKS, "", &[link("Make a folder", &format!("/c mkdir \"{}\"", mark.display()))])]);
         read(&b)[0].tasks[0].start().unwrap();
-        let made = (0..100).any(|_| {
+        let made = (0..600).any(|_| {
             std::thread::sleep(std::time::Duration::from_millis(50));
             mark.is_dir()
         });

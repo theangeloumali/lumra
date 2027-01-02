@@ -5,10 +5,12 @@
 //! folders again, so nothing has to run or wait in between. None of this needs administrator rights.
 use crate::{cfg, win::wide};
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{
         Mutex,
+        atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, Sender},
     },
 };
@@ -16,7 +18,7 @@ use windows::{
     Win32::{
         Foundation::*,
         Storage::FileSystem::*,
-        System::{IO::DeviceIoControl, Ioctl::*, SystemInformation::GetSystemTimeAsFileTime},
+        System::{IO::DeviceIoControl, Ioctl::*, SystemInformation::GetSystemTimeAsFileTime, Threading::*},
         UI::WindowsAndMessaging::PostMessageW,
     },
     core::*,
@@ -166,6 +168,7 @@ fn changed(h: &Handle, id: u64, from: i64, buf: &mut [u64]) -> Option<(HashSet<u
     let mut ask = READ_USN_JOURNAL_DATA_V0 { StartUsn: from, ReasonMask: what, UsnJournalID: id, ..Default::default() };
     let mut folders = HashSet::new();
     loop {
+        keep_pace(&HURRY);
         let mut n = 0;
         unsafe { DeviceIoControl(h.0, FSCTL_READ_UNPRIVILEGED_USN_JOURNAL, Some((&raw const ask).cast()), size_of_val(&ask) as u32, Some(buf.as_mut_ptr().cast()), size_of_val(buf) as u32, Some(&mut n), None) }.ok()?;
         let n = n as usize;
@@ -208,6 +211,7 @@ impl Drive {
             inside.entry(f.up).or_default().push(i as u32);
         }
         while let Some(at) = todo.pop() {
+            keep_pace(&HURRY);
             // One that is gone is missing in the folder above it, which changed too.
             let by_path = || if self.journal == 0 { open(&self.path(at)) } else { None };
             let Some((dirs, files)) = open_id(drive, self.folders[at as usize].id).or_else(by_path).and_then(|h| list(&h, at == 0, &self.skip, &mut buf)) else { continue };
@@ -468,15 +472,47 @@ fn roots() -> Vec<String> {
     (0..26).filter(|i| all >> i & 1 != 0).map(|i| format!("{}:\\", (b'A' + i) as char)).filter(|r| unsafe { GetDriveTypeW(PCWSTR(wide(r).as_ptr())) } == 3).collect()
 }
 
+static HURRY: AtomicBool = AtomicBool::new(false);
+thread_local!(static CALM: Cell<bool> = const { Cell::new(false) });
+
+fn calm_down() {
+    CALM.set(unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) }.is_ok());
+}
+
+fn keep_pace(hurry: &AtomicBool) {
+    if CALM.get() && hurry.load(Ordering::Relaxed) {
+        CALM.set(false);
+        let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END) };
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Effort {
+    Calm,
+    Full,
+}
+
+fn can_wait(effort: Effort, known: Option<&Drive>) -> bool {
+    effort == Effort::Calm && known.is_some_and(|d| d.journal == 0)
+}
+
 /// Brings the lists of all drives up to date, and hands each over as soon as it is.
-pub fn refresh(skip: &str, ready: impl Fn(Drive) + Sync) {
+pub fn refresh(skip: &str, effort: Effort, ready: impl Fn(Drive) + Sync) {
     static ONE: Mutex<()> = Mutex::new(());
+    HURRY.store(effort == Effort::Full, Ordering::Relaxed);
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     std::thread::scope(|s| {
         for root in roots() {
             let ready = &ready;
             s.spawn(move || {
-                let known = Drive::load(&root, skip).and_then(|mut d| d.catch_up().map(|new| (d, new)));
+                if effort == Effort::Calm {
+                    calm_down();
+                }
+                let known = Drive::load(&root, skip);
+                if can_wait(effort, known.as_ref()) {
+                    return;
+                }
+                let known = known.and_then(|mut d| d.catch_up().map(|new| (d, new)));
                 if let Some((d, new)) = known.or_else(|| Drive::walk(&root, skip).map(|d| (d, true))) {
                     if new {
                         d.save();
@@ -493,7 +529,7 @@ pub fn refresh(skip: &str, ready: impl Fn(Drive) + Sync) {
 pub fn worker(jobs: Receiver<Job>, me: Sender<Job>, skip: String, to: isize, msg: u32) {
     let mut drives: Vec<Drive> = roots().iter().filter_map(|r| Drive::load(r, &skip)).collect();
     std::thread::spawn(move || {
-        refresh(&skip, |d| {
+        refresh(&skip, Effort::Full, |d| {
             let _ = me.send(Job::Ready(d));
         })
     });
@@ -525,6 +561,33 @@ pub fn worker(jobs: Receiver<Job>, me: Sender<Job>, skip: String, to: isize, msg
 mod tests {
     use super::*;
     use std::{fs, time::Instant};
+
+    #[test]
+    fn a_drive_without_a_journal_is_not_read_again_at_every_start() {
+        let drive = |journal| Drive { root: "X:\\".into(), skip: "".into(), journal, next: 0, made: 0, folders: vec![] };
+        assert!(can_wait(Effort::Calm, Some(&drive(0))), "its journal cannot run out, and its list would be old again in ten minutes");
+        assert!(!can_wait(Effort::Calm, Some(&drive(7))), "the journal only goes back so far");
+        assert!(!can_wait(Effort::Calm, None), "the first search would find nothing");
+        assert!(!can_wait(Effort::Full, Some(&drive(0))), "somebody searches");
+    }
+
+    #[test]
+    fn a_calm_look_hurries_when_somebody_searches() {
+        std::thread::spawn(|| {
+            let hurry = AtomicBool::new(false);
+            let now = || unsafe { GetThreadPriority(GetCurrentThread()) };
+            keep_pace(&hurry);
+            assert_eq!(now(), THREAD_PRIORITY_NORMAL.0, "a search is never slowed down");
+            calm_down();
+            keep_pace(&hurry);
+            assert!(now() < THREAD_PRIORITY_NORMAL.0, "{}", now());
+            hurry.store(true, Ordering::Relaxed);
+            keep_pace(&hurry);
+            assert_eq!(now(), THREAD_PRIORITY_NORMAL.0);
+        })
+        .join()
+        .unwrap();
+    }
 
     struct Temp(PathBuf);
     impl Temp {

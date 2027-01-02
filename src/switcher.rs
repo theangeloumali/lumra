@@ -28,7 +28,7 @@ use std::{
 use windows::{
     Win32::{
         Foundation::*,
-        Graphics::Direct2D::*,
+        Graphics::{Direct2D::*, Dwm::*},
         System::{LibraryLoader::GetModuleHandleW, SystemInformation::GetTickCount},
         UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
@@ -88,6 +88,7 @@ struct Mods {
     shift: bool,
     ctrl: bool,
     win: bool,
+    start: bool, // Windows' own Start menu is open. Only looked up for a Windows key
 }
 
 /// What to do with one key.
@@ -132,7 +133,8 @@ impl Keys {
         let mut r = Answer::default();
         if is_win(k) {
             if down && !was {
-                (self.used, self.win) = (self.win || m.win || m.alt || m.ctrl || m.shift, true);
+                // Windows closes its Start menu with this key, so it stays Windows' then. Or ours would open beside it.
+                (self.used, self.win) = (self.win || m.win || m.alt || m.ctrl || m.shift || m.start, true);
             } else if !down && !m.win {
                 let alone = self.win && !self.used && want & START != 0;
                 r.act = alone.then_some(Act::Start);
@@ -208,8 +210,25 @@ fn down(k: VIRTUAL_KEY) -> bool {
 impl Mods {
     fn now(k: VIRTUAL_KEY) -> Self {
         let alt = if !is_alt(k) { VK_MENU } else if k == VK_RMENU { VK_LMENU } else { VK_RMENU };
-        Self { alt: down(alt), shift: down(VK_SHIFT), ctrl: down(VK_CONTROL), win: [VK_LWIN, VK_RWIN].iter().any(|w| *w != k && down(*w)) }
+        Self { alt: down(alt), shift: down(VK_SHIFT), ctrl: down(VK_CONTROL), win: [VK_LWIN, VK_RWIN].iter().any(|w| *w != k && down(*w)), start: false }
     }
+}
+
+/// Windows' own Start menu has the keyboard. It opens in full-screen games, where there is no hook, and with Ctrl+Escape.
+/// A closed one can still be the window in front, but is cloaked.
+fn start_is_open() -> bool {
+    unsafe {
+        let h = GetForegroundWindow();
+        let (mut pid, mut cloaked) = (0, 0u32);
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
+        cloaked == 0 && IsWindowVisible(h).as_bool() && crate::tray::exe(pid).is_some_and(|p| is_start(&p))
+    }
+}
+
+/// The Start menu and the search in it are two programs.
+fn is_start(path: &str) -> bool {
+    matches!(path.rsplit('\\').next(), Some("startmenuexperiencehost.exe" | "searchhost.exe"))
 }
 
 thread_local!(static KEYS: Cell<Keys> = Cell::default()); // used by the hook thread only
@@ -225,7 +244,9 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             }
             if is_alt(k) || is_win(k) || k == VK_TAB || s.win || (s.busy() && OURS.contains(&k)) {
                 s.on &= ON.load(Relaxed);
-                let r = s.handle(k, !e.flags.contains(LLKHF_UP), down(k), Mods::now(k), WANT.load(Relaxed));
+                let (press, was, want) = (!e.flags.contains(LLKHF_UP), down(k), WANT.load(Relaxed));
+                let start = is_win(k) && press && !was && want & START != 0 && start_is_open();
+                let r = s.handle(k, press, was, Mods { start, ..Mods::now(k) }, want);
                 ON.store(s.on, Relaxed);
                 KEYS.set(s); // before `mask`, which calls this hook again
                 if r.mask {
@@ -802,18 +823,19 @@ mod tests {
         down: Vec<VIRTUAL_KEY>,
         below: Vec<(VIRTUAL_KEY, bool)>,
         acts: Vec<(Act, bool)>,
+        start: bool,
     }
 
     impl Default for Pc {
         fn default() -> Self {
-            Self { want: TAB | START | VIEW, keys: Default::default(), down: vec![], below: vec![], acts: vec![] }
+            Self { want: TAB | START | VIEW, keys: Default::default(), down: vec![], below: vec![], acts: vec![], start: false }
         }
     }
 
     impl Pc {
         fn key(&mut self, k: VIRTUAL_KEY, press: bool) -> &mut Self {
             let is = |a: &[VIRTUAL_KEY]| self.down.iter().any(|d| *d != k && a.contains(d));
-            let m = Mods { alt: is(&[VK_LMENU, VK_RMENU]), shift: is(&[VK_LSHIFT, VK_RSHIFT]), ctrl: is(&[VK_LCONTROL]), win: is(&[VK_LWIN, VK_RWIN]) };
+            let m = Mods { alt: is(&[VK_LMENU, VK_RMENU]), shift: is(&[VK_LSHIFT, VK_RSHIFT]), ctrl: is(&[VK_LCONTROL]), win: is(&[VK_LWIN, VK_RWIN]), start: self.start };
             let r = self.keys.handle(k, press, self.down.contains(&k), m, self.want);
             if r.mask {
                 self.below.extend([(MASK, true), (MASK, false)]);
@@ -1069,6 +1091,30 @@ mod tests {
         p.press(ALT).tap(VK_TAB).release(ALT);
         assert_eq!(p.acts(), [Next, Go]);
         p.rest();
+    }
+
+    #[test]
+    fn windows_closes_its_own_start_menu() {
+        let mut p = Pc { start: true, ..Default::default() };
+        p.press(VK_LWIN);
+        p.start = false; // it may go before the key is up
+        p.release(VK_LWIN);
+        assert_eq!(p.acts(), []);
+        assert_eq!(p.below(), [(VK_LWIN, true), (VK_LWIN, false)], "nothing in between, or Windows would keep it open");
+        p.rest();
+        p.tap(VK_LWIN);
+        assert_eq!(p.acts(), [Start], "the next one is ours again");
+        p.start = true;
+        p.press(VK_LWIN).tap(VK_TAB).release(VK_LWIN);
+        assert_eq!(p.acts(), [View], "Windows+Tab stays ours");
+        p.below();
+        p.rest();
+    }
+
+    #[test]
+    fn only_start_and_its_search_are_start() {
+        assert!(is_start(r"c:\windows\systemapps\x\startmenuexperiencehost.exe") && is_start(r"c:\windows\systemapps\y\searchhost.exe"));
+        assert!(!is_start(r"c:\windows\explorer.exe") && !is_start(r"c:\startmenuexperiencehost.exe\game.exe") && !is_start(""));
     }
 
     #[test]

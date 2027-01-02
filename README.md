@@ -2,17 +2,17 @@
 
 A light, macOS style desktop for Windows 11: menu bar, Dock, Island, search, Overview and more, in one small program written in Rust.
 
-**[Download](https://github.com/nylla8444/lumra/releases/latest)** · [Guide](docs/GUIDE.md) · [Changes](CHANGELOG.md)
+**[Download](https://github.com/theangeloumali/lumra/releases/latest)** · [Guide](docs/GUIDE.md) · [Changes](CHANGELOG.md)
 
 [![Lumra in 30 seconds: the Dock, the Island, search, Overview, Control Center and widgets, dark and light](docs/promo.webp)](https://github.com/nylla8444/lumra/releases/download/v0.2.0/lumra-video.mp4)
 
 <sub>[The same with sound](https://github.com/nylla8444/lumra/releases/download/v0.2.0/lumra-video.mp4) (mp4, 9 MB)</sub>
 
-- **Light.** 24 to 30 MB of memory and a 5.7 MB download. See [the numbers](#the-numbers).
+- **Light.** About 30 MB of memory with frosted glass, and about 130 MB with liquid glass, which needs the graphics card. See [the numbers](#the-numbers).
 - **Native.** No browser engine, and no graphics card needed.
 - **Careful.** Nothing is injected into other programs or into Windows. No administrator rights are needed.
 - **Yours.** A settings window, and one text file behind it.
-- **Private.** It sends nothing over the internet.
+- **Private.** It sends nothing about you or your PC, and only goes online to look for updates when you let it.
 - **Easy to undo.** Quit it, and the Windows taskbar is back. Uninstall it, and Windows' settings are as before.
 
 ## What is in it
@@ -101,11 +101,22 @@ Measured on 29 December 2026 on one laptop with Windows 11, an Intel Core i5-135
 
 So it is about as fast as Windows' index at what that is best at, and many times faster at the rest. The first list of both drives takes about 3 seconds to make, and bringing it up to date less than a millisecond.
 
+**What the glass costs.** Measured on 2 January 2027 on a PC with an AMD Ryzen 9 5950X, an NVIDIA graphics card and a 4K screen at 150%, with other programs running. One or two runs of each, so take small differences as chance.
+
+| | Frosted glass | Liquid glass |
+|---|---|---|
+| Memory 75 seconds after starting | 29 MB | 130 to 133 MB |
+| Processor while the mouse moves along the Dock | 7% of one core | 14 to 18% of one core |
+| Processor while a window moves behind the Dock | nothing | 5 to 7% of one core |
+| Processor at rest | under 1% of one core, mostly | under 1% of one core |
+
+Desktop Settings > Glass switches between them. With an app in full screen, the liquid glass gives its memory back.
+
 **Next to similar programs.** Only Lumra was measured here. The others are what their makers publish, on other PCs and with other features, so take it as a rough picture.
 
 | | Memory | Download |
 |---|---|---|
-| **Lumra** (measured as 0.1.0) | 24 MB after starting, 30 MB after six hours | 5.7 MB |
+| **Lumra** (measured as 0.1.0, without liquid glass) | 24 MB after starting, 30 MB after six hours | 5.7 MB |
 | [WacOS](https://github.com/smartworldarafath/WacOS) | 350 to 500 MB, and about 100 MB for its file window | not stated |
 | [Muelle 0.1.55](https://github.com/crafter-station/Muelle) | not stated | 8.3 MB |
 | [Seelen UI 2.9.0](https://github.com/eythaann/Seelen-UI) | not stated | 45.4 MB |
@@ -119,7 +130,7 @@ So it is about as fast as Windows' index at what that is best at, and many times
 
 You need Windows 11, 64-bit.
 
-1. Download `lumra-<version>-x64.zip` from [Releases](https://github.com/nylla8444/lumra/releases/latest) and extract it.
+1. Download `lumra-<version>-x64.zip` from [Releases](https://github.com/theangeloumali/lumra/releases/latest) and extract it.
 2. Double-click **Install.cmd**. It installs for you only and needs no administrator.
 
 Windows will probably warn you: the program is new and not signed, because a certificate costs money every year. If you would rather not trust a download, [build it yourself](#build-it-yourself). `SHA256SUMS.txt` beside the downloads has their checksums.
@@ -135,9 +146,9 @@ Windows will probably warn you: the program is new and not signed, because a cer
 
 The old values are written down first.
 
-**To update**, download the new version and run its `Install.cmd`. Your settings and your wallpaper stay.
+**To update**, open **⌘, Software Update...** and click **Check Now**. When there is a newer version, **Update...** downloads and installs it. If the new one does not start, the earlier one comes back. Your settings and your wallpaper stay. Versions before 0.2.4 do not have this yet: download the new one and run its `Install.cmd`, which always works too.
 
-**To remove it**, double-click **Uninstall.cmd** in the same folder. It puts back everything above. Your settings stay in `%USERPROFILE%\.config\lumra`; `Uninstall.cmd -All` removes them too.
+**To remove it**, open **⌘, Desktop Settings, Lumra** and choose **Uninstall...**. It puts back everything above. Your settings stay in `%USERPROFILE%\.config\lumra`; **Delete All...** removes them too. `Uninstall.cmd` and `Uninstall.cmd -All` in the folder of the download do the same.
 
 ## First steps
 
@@ -176,11 +187,12 @@ A second program makes Windows' sign-in and unlock screen look like that of a Ma
 
 ## Privacy
 
-- Lumra sends nothing over the internet. A web search opens in your browser.
+- Lumra sends nothing about you or your PC over the internet. A web search opens in your browser.
+- **Updates:** Lumra asks GitHub for the newest version when you click Check Now or Update, or once a day when you switch that on (it is off at first). It only reads files of this project there. As with every visit, GitHub sees your IP address, and that the program is called Lumra. What is downloaded has to match the checksum beside it on GitHub, or nothing is installed.
 - What you copied is only remembered when you switch that on, only in memory, and never written to the disk. It is gone after 8 hours, when Lumra ends, or when you switch it off. What programs mark as private, as password managers do, is left out. A password copied from a program that does not mark it is kept like any other text.
 - The Island reads the title, artist and cover of the song from Windows. They are only kept in memory, and `island.music = false` stops it.
 - Alt+Tab, Windows+Tab and the Windows key need a keyboard hook. It only reacts to those and to the keys used while switching, and never stores a key or passes it on. It also sends one unused key and one empty mouse movement, so that menus stay closed and Windows allows the switch.
-- Notifications are read only while Notification Center is open and are not saved.
+- Notifications are read while Notification Center is open, and while the badges on the Dock (on at first) or our own banners are on. What they say is never saved. For the badges, Lumra keeps the names of apps and when you last looked at them, in `badges.txt` in the settings folder. `dock.badges = false` stops that and removes the file.
 - The networks nearby are read only while the Wi-Fi list is open and are not saved. Windows only shows them while its Location setting is on, and may mark Lumra there as a program that asked.
 
 ## Build it yourself
@@ -188,7 +200,7 @@ A second program makes Windows' sign-in and unlock screen look like that of a Ma
 You need [Rust](https://rustup.rs) with the MSVC tools.
 
 ```powershell
-git clone https://github.com/nylla8444/lumra
+git clone https://github.com/theangeloumali/lumra
 cd lumra
 cargo build --release
 .\Install.cmd

@@ -75,6 +75,8 @@ pub enum Sign {
     Columns,
     Gallery,
     Sort,
+    /// An icon with something new on its corner.
+    Badge,
 }
 
 /// Draws lines and shapes on a square that is 16 units wide.
@@ -432,6 +434,10 @@ pub fn sign(rt: &ID2D1RenderTarget, s: Sign, r: D2D_RECT_F, size: f32, ink: &ID2
                 p.frame(l, t, l + 5.0, t + 5.0, 1.3);
             }
         }
+        Sign::Badge => {
+            p.strip(&[(7.0, 4.0), (4.0, 4.0), (2.0, 6.0), (2.0, 12.0), (4.0, 14.0), (10.0, 14.0), (12.0, 12.0), (12.0, 9.2)], 1.5)?;
+            p.dot(11.8, 4.2, 3.3);
+        }
         Sign::Lines => {
             for y in [3.4, 8.0, 12.6] {
                 p.dot(2.4, y, 1.0);
@@ -552,7 +558,7 @@ mod tests {
             Sign::Wifi, Sign::WifiOff, Sign::Waves(1), Sign::Waves(2), Sign::Wired, Sign::Control, Sign::Search, Sign::Sound(0), Sign::Sound(1), Sign::Sound(2), Sign::Sound(3),
             Sign::Bluetooth, Sign::Halves, Sign::Gear, Sign::Dock, Sign::Sun(false), Sign::Sun(true), Sign::Bolt, Sign::Windows, Sign::Lock, Sign::Play, Sign::Pause, Sign::Skip(false), Sign::Skip(true), Sign::Note, Sign::Island, Sign::Timer, Sign::Pad, Sign::Cross, Sign::Again, Sign::Drop(false), Sign::Drop(true),
             Sign::Loupe(false), Sign::Loupe(true), Sign::Turn, Sign::Folder, Sign::Side, Sign::Corners, Sign::Arrow(false), Sign::Arrow(true), Sign::Out, Sign::Picture,
-            Sign::Home, Sign::Page, Sign::Down, Sign::Film, Sign::Apps, Sign::Drive, Sign::Cloud, Sign::Bin, Sign::Chevron(false), Sign::Chevron(true), Sign::Grid, Sign::Lines, Sign::Columns, Sign::Gallery, Sign::Sort,
+            Sign::Home, Sign::Page, Sign::Down, Sign::Film, Sign::Apps, Sign::Drive, Sign::Cloud, Sign::Bin, Sign::Chevron(false), Sign::Chevron(true), Sign::Grid, Sign::Lines, Sign::Columns, Sign::Gallery, Sign::Sort, Sign::Badge,
         ];
         let (w, h) = (all.len() as i32 * 80, 430);
         let s = g

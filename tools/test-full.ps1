@@ -2,7 +2,8 @@
 param([string]$Exe = "$PSScriptRoot\..\target\release\lumra.exe")
 $ErrorActionPreference = 'Stop'
 if (Get-Process lumra -ErrorAction SilentlyContinue) { 'Lumra is already running, quit it first'; exit 2 }
-Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing, System.Drawing.Primitives, System.Windows.Forms.Primitives, System.ComponentModel.Primitives -TypeDefinition @"
+$parts = 'System.Windows.Forms', 'System.Drawing'; if ($PSEdition -eq 'Core') { $parts += 'System.Drawing.Primitives', 'System.Windows.Forms.Primitives', 'System.ComponentModel.Primitives' }
+Add-Type -ReferencedAssemblies $parts -TypeDefinition @"
 using System; using System.Drawing; using System.Runtime.InteropServices; using System.Windows.Forms;
 public class Cover : Form { // Frame: like Snipping Tool's while it records. Otherwise: like a game or a video.
   public bool Frame;
@@ -37,7 +38,7 @@ $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
 $frame = $game = $null
 $was = [Windows.Forms.Cursor]::Position; [void][F]::SetCursorPos(960, 600) # a mouse left at the bottom edge would keep the dock open
 try {
-    Start-Process $Exe; Rest 4000
+    Start-Process $Exe; for ($i = 0; $i -lt 60 -and -not (Dock); $i++) { Rest 200 }; Rest 2000
     Check 'dock and menu bar are there' ((Dock) -and (Bar))
     $frame = Open $true; Rest 2500
     Check 'Windows takes the recording frame for a full-screen app' (Says) '(or this test proves nothing)'

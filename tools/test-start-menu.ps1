@@ -12,7 +12,7 @@ $log = & {
     [void](& "$PSScriptRoot\start-menu.ps1"); $s = (New-Object -ComObject WScript.Shell).CreateShortcut($Link)
     Check 'added again, it points to the installed copy' ($s.TargetPath -eq $Exe -and (Test-Path $s.IconLocation.Split(',')[0]) -and (Listed $true)) $s.TargetPath
     Stop-Shell; Start-Sleep 1; Check 'quitting brings the Windows taskbar back' ((Taskbar) -and -not (Get-Process lumra -ErrorAction SilentlyContinue))
-    $id = (Get-StartApps | Where-Object Name -eq 'lumra').AppID; explorer.exe "shell:AppsFolder\$id"; Start-Sleep 5
+    $id = (Get-StartApps | Where-Object Name -eq 'lumra').AppID; explorer.exe "shell:AppsFolder\$id"; for ($i = 0; $i -lt 60 -and -not (@(Get-Process lumra -ErrorAction SilentlyContinue | Where-Object Path -eq $Exe).Count -ge 2 -and -not (Taskbar)); $i++) { Start-Sleep -Milliseconds 250 }
     Check 'the Start menu entry starts it' (@(Get-Process lumra -ErrorAction SilentlyContinue | Where-Object Path -eq $Exe).Count -ge 2 -and -not (Taskbar))
     explorer.exe "shell:AppsFolder\$id"; Start-Sleep 3; Check 'choosing it again changes nothing' (-not (Taskbar))
 }
