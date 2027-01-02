@@ -21,7 +21,9 @@ use windows::{
 };
 
 pub const NOW: &str = env!("CARGO_PKG_VERSION");
-pub const PAGE: &str = "https://github.com/nylla8444/lumra/releases/latest";
+const SITE: &str = "https://github.com";
+const HOME: &str = env!("CARGO_PKG_REPOSITORY");
+pub const PAGE: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases/latest");
 /// Tells the desktop that there is something new to read in `update.txt`.
 pub const HEARD: usize = 68;
 
@@ -107,9 +109,32 @@ impl Drop for Net {
 }
 
 const AWAY: &str = "GitHub could not be reached. Try again later.";
+const GONE: u32 = 404;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Miss {
+    NotThere,
+    Away,
+}
+
+impl From<Error> for Miss {
+    fn from(_: Error) -> Self {
+        Miss::Away
+    }
+}
+
+impl From<Miss> for String {
+    fn from(_: Miss) -> Self {
+        AWAY.into()
+    }
+}
+
+fn ours(path: &str) -> String {
+    format!("{}{path}", HOME.trim_start_matches(SITE))
+}
 
 /// Reads a file over https. Windows checks the certificate and does not follow a way to http. Only the name "Lumra" is sent.
-fn read(host: &str, path: &str, most: usize, seen: &mut dyn FnMut(usize, usize)) -> Result<Vec<u8>> {
+fn read(host: &str, path: &str, most: usize, seen: &mut dyn FnMut(usize, usize)) -> std::result::Result<Vec<u8>, Miss> {
     unsafe {
         let s = Net::new(WinHttpOpen(w!("Lumra"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0))?;
         WinHttpSetTimeouts(s.0, 10_000, 10_000, 15_000, 15_000)?;
@@ -121,8 +146,10 @@ fn read(host: &str, path: &str, most: usize, seen: &mut dyn FnMut(usize, usize))
             let (mut v, mut n) = (0u32, 4u32);
             WinHttpQueryHeaders(r.0, what | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some(&mut v as *mut _ as *mut _), &mut n, std::ptr::null_mut()).map(|_| v)
         };
-        if number(WINHTTP_QUERY_STATUS_CODE)? != 200 {
-            return Err(E_FAIL.into());
+        match number(WINHTTP_QUERY_STATUS_CODE)? {
+            200 => {}
+            GONE => return Err(Miss::NotThere),
+            _ => return Err(Miss::Away),
         }
         let all = number(WINHTTP_QUERY_CONTENT_LENGTH).unwrap_or(0) as usize;
         let (mut data, mut part) = (vec![], vec![0u8; 64 << 10]);
@@ -134,12 +161,12 @@ fn read(host: &str, path: &str, most: usize, seen: &mut dyn FnMut(usize, usize))
             }
             data.extend_from_slice(&part[..n as usize]);
             if data.len() > most {
-                return Err(E_FAIL.into());
+                return Err(Miss::Away);
             }
             seen(data.len(), all);
         }
         if all != 0 && data.len() != all {
-            return Err(E_FAIL.into()); // it broke off
+            return Err(Miss::Away); // it broke off
         }
         Ok(data)
     }
@@ -150,21 +177,29 @@ fn test() -> bool {
     std::env::var_os("LUMRA_CONFIG").is_some()
 }
 
-fn get(host: &str, path: &str, most: usize, seen: &mut dyn FnMut(usize, usize)) -> std::result::Result<Vec<u8>, String> {
+fn get(host: &str, path: &str, most: usize, seen: &mut dyn FnMut(usize, usize)) -> std::result::Result<Vec<u8>, Miss> {
     if test() {
-        let d = fs::read(cfg::dir().join("server").join(path.rsplit('/').next().unwrap_or(""))).map_err(|_| AWAY.to_string())?;
+        let server = cfg::dir().join("server");
+        let d = fs::read(server.join(path.rsplit('/').next().unwrap_or(""))).map_err(|_| if server.is_dir() { Miss::NotThere } else { Miss::Away })?;
         for i in 1..=4 {
             seen(d.len() * i / 4, d.len());
             std::thread::sleep(Duration::from_millis(150));
         }
         return Ok(d);
     }
-    read(host, path, most, seen).map_err(|_| AWAY.into())
+    read(host, path, most, seen)
 }
 
-fn sums() -> std::result::Result<(String, String), String> {
-    let t = get("github.com", "/nylla8444/lumra/releases/latest/download/SHA256SUMS.txt", 64 << 10, &mut |_, _| ())?;
-    newest(&String::from_utf8_lossy(&t)).ok_or_else(|| "The newest version could not be read. Try again later.".into())
+fn answer(sums: std::result::Result<String, Miss>) -> std::result::Result<Option<(String, String)>, String> {
+    match sums {
+        Ok(t) => newest(&t).map(Some).ok_or_else(|| "The newest version could not be read. Try again later.".into()),
+        Err(Miss::NotThere) => Ok(None),
+        Err(Miss::Away) => Err(AWAY.into()),
+    }
+}
+
+fn sums() -> std::result::Result<Option<(String, String)>, String> {
+    answer(get("github.com", &ours("/releases/latest/download/SHA256SUMS.txt"), 64 << 10, &mut |_, _| ()).map(|t| String::from_utf8_lossy(&t).into()))
 }
 
 fn paper() -> PathBuf {
@@ -174,11 +209,11 @@ fn paper() -> PathBuf {
 /// Asks GitHub which version is the newest, writes that down and tells the desktop. This takes a moment.
 pub fn ask() -> State {
     let v = match sums() {
-        Ok((v, _)) => v,
+        Ok(newest) => newest.map_or_else(|| NOW.to_string(), |(v, _)| v),
         Err(e) => return State::Failed(e),
     };
     let found = older(NOW, &v).then(|| {
-        let log = get("raw.githubusercontent.com", &format!("/nylla8444/lumra/v{v}/CHANGELOG.md"), 1 << 20, &mut |_, _| ());
+        let log = get("raw.githubusercontent.com", &ours(&format!("/v{v}/CHANGELOG.md")), 1 << 20, &mut |_, _| ());
         Fresh { changes: log.map(|t| changes(&String::from_utf8_lossy(&t), &v)).unwrap_or_default(), version: v.clone() }
     });
     let _ = fs::write(paper(), [vec![v], found.iter().flat_map(|f| f.changes.clone()).collect()].concat().join("\n"));
@@ -207,11 +242,8 @@ pub fn load(seen: &mut dyn FnMut(u32)) -> State {
 }
 
 fn unpacked(seen: &mut dyn FnMut(u32)) -> std::result::Result<(PathBuf, String), String> {
-    let (v, sum) = sums()?;
-    if !older(NOW, &v) {
-        return Err("This is the newest version already.".into());
-    }
-    let zip = get("github.com", &format!("/nylla8444/lumra/releases/download/v{v}/lumra-{v}-x64.zip"), MOST, &mut |n, all| {
+    let Some((v, sum)) = sums()?.filter(|(v, _)| older(NOW, v)) else { return Err("This is the newest version already.".into()) };
+    let zip = get("github.com", &ours(&format!("/releases/download/v{v}/lumra-{v}-x64.zip")), MOST, &mut |n, all| {
         if all > 0 {
             seen((n * 100 / all) as u32);
         }
@@ -353,6 +385,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn no_address_leads_to_the_project_this_was_forked_from() {
+        let original = ["nylla", "8444"].concat();
+        for (file, text) in [("update.rs", include_str!("update.rs")), ("welcome.rs", include_str!("welcome.rs")), ("settings.rs", include_str!("settings.rs"))] {
+            assert!(!text.contains(&original), "{file} would replace our version with theirs");
+        }
+        assert!(PAGE.starts_with(HOME) && ours("/x").ends_with("/lumra/x") && !HOME.contains(&original));
+    }
+
+    #[test]
+    fn a_project_without_a_release_has_nothing_newer() {
+        assert_eq!(answer(Err(Miss::NotThere)), Ok(None));
+        assert_eq!(answer(Err(Miss::Away)), Err(AWAY.to_string()));
+        assert_eq!(answer(Ok(format!("{SUM}  lumra-0.2.9-x64.zip"))), Ok(Some(("0.2.9".into(), SUM.into()))));
+        assert!(answer(Ok("<html>".into())).is_err());
+    }
+
     /// Really installs what is unpacked in that folder, so only for a virtual machine: set UPDATE_FOLDER and UPDATE_VERSION.
     #[test]
     #[ignore]
@@ -365,14 +414,14 @@ mod tests {
     #[test]
     #[ignore]
     fn github_answers() {
-        let (v, sum) = sums().unwrap();
+        let Some((v, sum)) = sums().unwrap() else { return println!("{HOME} has no release yet") };
         let (mut steps, start) = (0, Instant::now());
-        let zip = get("github.com", &format!("/nylla8444/lumra/releases/download/v{v}/lumra-{v}-x64.zip"), MOST, &mut |_, _| steps += 1).unwrap();
+        let zip = get("github.com", &ours(&format!("/releases/download/v{v}/lumra-{v}-x64.zip")), MOST, &mut |_, _| steps += 1).unwrap();
         println!("{v}, {} KB in {} steps and {} ms, right: {}", zip.len() >> 10, steps, start.elapsed().as_millis(), hex(&zip).unwrap() == sum);
-        let log = get("raw.githubusercontent.com", &format!("/nylla8444/lumra/v{v}/CHANGELOG.md"), 1 << 20, &mut |_, _| ()).unwrap();
+        let log = get("raw.githubusercontent.com", &ours(&format!("/v{v}/CHANGELOG.md")), 1 << 20, &mut |_, _| ()).unwrap();
         println!("{:#?}", changes(&String::from_utf8_lossy(&log), &v));
         assert_eq!(hex(&zip).unwrap(), sum);
-        assert!(get("github.com", "/nylla8444/lumra/releases/download/v0.0.0/none.zip", MOST, &mut |_, _| ()).is_err(), "a file that is not there");
-        assert!(read("no-such-place.invalid", "/", 99, &mut |_, _| ()).is_err());
+        assert!(get("github.com", &ours("/releases/download/v0.0.0/none.zip"), MOST, &mut |_, _| ()) == Err(Miss::NotThere), "a file that is not there");
+        assert!(read("no-such-place.invalid", "/", 99, &mut |_, _| ()) == Err(Miss::Away));
     }
 }

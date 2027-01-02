@@ -4,6 +4,7 @@ version = "0.2.4"
 edition = "2024"
 description = "A light macOS-style menu bar, dock and search box for Windows 11. Native Win32, no browser engine."
 license = "MIT"
+repository = "https://github.com/theangeloumali/lumra"
 
 [dependencies]
 windows-core = "0.62" # the implement macro names it

@@ -36,8 +36,9 @@ try {
     if ($Shots) { New-Item -ItemType Directory -Force $Shots | Out-Null; $cover = Start-Cover "$root\assets\folds-$Theme.png" 90 }
     Start-Process $exe; [void](Until { Test-Path "$dir\started.txt" } 8000); Start-Sleep 2; Settings; $l = Look
     Check 'nobody asked yet, and the daily look is off' ((News) -eq 'news=Idle' -and @($l -like 'update.check=false |*').Count -eq 1 -and -not (Test-Path "$dir\update.txt")); Shot 'idle'
+    Click 'update=Check Now'; Check 'a project without a release has nothing newer' (Until { (News) -eq 'news=Newest' }) (News); Remove-Item "$dir\server" -Recurse
     Click 'update=Check Now'; Check 'without the internet it says so' (Until { (News) -like 'news=Failed("GitHub could not be reached*' }) (News); Shot 'failed'
-    Publish $now; Click 'update=Try Again'; Check 'this is the newest' (Until { (News) -eq 'news=Newest' }) (News); Shot 'newest'
+    New-Item -ItemType Directory "$dir\server" | Out-Null; Publish $now; Click 'update=Try Again'; Check 'this is the newest' (Until { (News) -eq 'news=Newest' }) (News); Shot 'newest'
     Publish '0.0.9'; Click 'update=Check Now'; Start-Sleep -Milliseconds 300; Check 'an older one is no update' ((Until { (News) -eq 'news=Newest' }) -and (Dot) -eq 'update=None') "$(News) $(Dot)"
     Publish '99.0.0' -Damaged; Click 'update=Check Now'; Check 'a newer one is found, with its changes' (Until { (News) -like '*99.0.0*Windows on all screens*can be copied"]*' }) (News); Shot 'found'
     Check 'and the menu bar knows' ((Get-Content "$dir\update.txt" -TotalCount 1) -eq '99.0.0' -and (Until { (Dot) -eq 'update=Some("99.0.0")' })) (Dot)

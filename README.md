@@ -2,7 +2,7 @@
 
 A light, macOS style desktop for Windows 11: menu bar, Dock, Island, search, Overview and more, in one small program written in Rust.
 
-**[Download](https://github.com/nylla8444/lumra/releases/latest)** · [Guide](docs/GUIDE.md) · [Changes](CHANGELOG.md)
+**[Download](https://github.com/theangeloumali/lumra/releases/latest)** · [Guide](docs/GUIDE.md) · [Changes](CHANGELOG.md)
 
 [![Lumra in 30 seconds: the Dock, the Island, search, Overview, Control Center and widgets, dark and light](docs/promo.webp)](https://github.com/nylla8444/lumra/releases/download/v0.2.0/lumra-video.mp4)
 
@@ -119,7 +119,7 @@ So it is about as fast as Windows' index at what that is best at, and many times
 
 You need Windows 11, 64-bit.
 
-1. Download `lumra-<version>-x64.zip` from [Releases](https://github.com/nylla8444/lumra/releases/latest) and extract it.
+1. Download `lumra-<version>-x64.zip` from [Releases](https://github.com/theangeloumali/lumra/releases/latest) and extract it.
 2. Double-click **Install.cmd**. It installs for you only and needs no administrator.
 
 Windows will probably warn you: the program is new and not signed, because a certificate costs money every year. If you would rather not trust a download, [build it yourself](#build-it-yourself). `SHA256SUMS.txt` beside the downloads has their checksums.
@@ -189,7 +189,7 @@ A second program makes Windows' sign-in and unlock screen look like that of a Ma
 You need [Rust](https://rustup.rs) with the MSVC tools.
 
 ```powershell
-git clone https://github.com/nylla8444/lumra
+git clone https://github.com/theangeloumali/lumra
 cd lumra
 cargo build --release
 .\Install.cmd

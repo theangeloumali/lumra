@@ -159,7 +159,7 @@ impl Welcome {
             Zone::Close | Zone::Done => unsafe { PostQuitMessage(0) },
             Zone::Mini => own::minimise(self),
             Zone::More if self.page.get() == HELLO => self.turn(NEW),
-            Zone::More => apps::open("https://github.com/nylla8444/lumra/releases"),
+            Zone::More => apps::open(update::PAGE),
         }
     }
 
