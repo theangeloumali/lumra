@@ -390,7 +390,7 @@ struct Picture {
 
 thread_local! {
     static SEEN: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
-    static FINDERS: RefCell<HashMap<(i32, i32), Finder>> = RefCell::new(HashMap::new());
+    static FINDER: RefCell<Option<Finder>> = const { RefCell::new(None) };
 }
 
 unsafe extern "system" fn taken(_: HWND, from: *mut core::ffi::c_void, head: MAGIMAGEHEADER, _: *mut core::ffi::c_void, _: MAGIMAGEHEADER, _: RECT, _: RECT, _: HRGN) -> BOOL {
@@ -411,6 +411,7 @@ unsafe extern "system" fn taken(_: HWND, from: *mut core::ffi::c_void, head: MAG
 struct Finder {
     host: HWND,
     glass: HWND,
+    size: (i32, i32),
     hidden: Vec<isize>,
 }
 
@@ -421,29 +422,38 @@ impl Drop for Finder {
 }
 
 impl Finder {
-    fn new(size: (i32, i32)) -> Result<Self> {
+    fn new() -> Result<Self> {
         unsafe {
             let host = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Static"), w!("lumra lens"), WS_POPUP, 0, 0, 0, 0, None, None, None, None)?;
-            let mut f = Self { host, glass: HWND::default(), hidden: Vec::new() };
+            let mut f = Self { host, glass: HWND::default(), size: (0, 0), hidden: Vec::new() };
             SetLayeredWindowAttributes(host, COLORREF(0), 255, LWA_ALPHA)?;
-            f.glass = CreateWindowExW(WINDOW_EX_STYLE(0), WC_MAGNIFIERW, w!(""), WS_CHILD | WS_VISIBLE, 0, 0, size.0, size.1, Some(host), None, None, None)?;
-            MagSetImageScalingCallback(f.glass, Some(taken)).ok()?;
+            f.glass = CreateWindowExW(WINDOW_EX_STYLE(0), WC_MAGNIFIERW, w!(""), WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, Some(host), None, None, None)?;
             Ok(f)
         }
     }
 
-    fn look(size: (i32, i32), r: RECT, above: Vec<isize>) -> Result<()> {
-        FINDERS.with_borrow_mut(|all| {
-            let finder = match all.entry(size) {
-                Entry::Occupied(e) => e.into_mut(),
-                Entry::Vacant(e) => e.insert(Finder::new(size)?),
-            };
+    fn look(r: RECT, above: Vec<isize>) -> Result<()> {
+        FINDER.with_borrow_mut(|kept| {
+            let mut finder = kept.take().map_or_else(Finder::new, Ok)?;
+            finder.fit((r.right - r.left, r.bottom - r.top))?;
             if !finder.take(r, above) {
-                all.remove(&size);
                 return Err(E_FAIL.into());
             }
+            *kept = Some(finder);
             Ok(())
         })
+    }
+
+    fn fit(&mut self, size: (i32, i32)) -> Result<()> {
+        if self.size != size {
+            unsafe {
+                let _ = MagSetImageScalingCallback(self.glass, None);
+                SetWindowPos(self.glass, None, 0, 0, size.0, size.1, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)?;
+                MagSetImageScalingCallback(self.glass, Some(taken)).ok()?;
+            }
+            self.size = size;
+        }
+        Ok(())
     }
 
     fn take(&mut self, r: RECT, above: Vec<isize>) -> bool {
@@ -527,7 +537,7 @@ impl Work {
             self.data.clear();
         }
         let Some(p) = &self.picture else { return Err(E_FAIL.into()) };
-        Finder::look(size, r, above(hwnd, &r))?;
+        Finder::look(r, above(hwnd, &r))?;
         self.stale = false;
         let changed = SEEN.with_borrow_mut(|v| {
             let other = *v != self.data;
@@ -640,6 +650,7 @@ fn draw() {
         });
         let Some(look) = look.filter(|_| left != Some(Duration::ZERO)) else {
             brush = None;
+            FINDER.set(None);
             h.ready.store(false, Ordering::Relaxed);
             let mut s = h.state();
             s.device = None;
