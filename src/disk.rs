@@ -209,7 +209,8 @@ impl Drive {
         }
         while let Some(at) = todo.pop() {
             // One that is gone is missing in the folder above it, which changed too.
-            let Some((dirs, files)) = open_id(drive, self.folders[at as usize].id).and_then(|h| list(&h, at == 0, &self.skip, &mut buf)) else { continue };
+            let by_path = || if self.journal == 0 { open(&self.path(at)) } else { None };
+            let Some((dirs, files)) = open_id(drive, self.folders[at as usize].id).or_else(by_path).and_then(|h| list(&h, at == 0, &self.skip, &mut buf)) else { continue };
             self.folders[at as usize].files = files.into();
             for f in inside.remove(&at).unwrap_or_default() {
                 let f = &mut self.folders[f as usize];
@@ -595,6 +596,25 @@ mod tests {
         assert_eq!(again.folders.len(), d.folders.len());
         again.next = 1; // the journal does not go back so far
         assert_eq!(again.catch_up(), None);
+    }
+
+    #[test]
+    fn a_drive_that_opens_no_folder_by_its_number_is_read_by_path() {
+        let t = Temp::new("path");
+        t.put("School\\Maths\\graph.pdf");
+        let mut d = Drive::walk(&t.root(), "").unwrap();
+        for f in &mut d.folders {
+            f.id = u64::MAX;
+        }
+        let maths = d.folders.iter().position(|f| &*f.name == "Maths").unwrap() as u32;
+        let drive = open(&t.root()).unwrap();
+        t.put("School\\Maths\\new.pdf");
+        d.journal = 1;
+        d.look(&drive, vec![maths]);
+        assert_eq!(found(&d, "pdf"), ["School\\Maths\\graph.pdf"]);
+        d.journal = 0;
+        d.look(&drive, vec![maths]);
+        assert_eq!(found(&d, "pdf"), ["School\\Maths\\graph.pdf", "School\\Maths\\new.pdf"]);
     }
 
     #[test]

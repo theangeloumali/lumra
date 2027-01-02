@@ -126,8 +126,8 @@ fn added_file() -> PathBuf {
     cfg::dir().join("files-sidebar.txt")
 }
 /// The folders that the user put into the sidebar.
-fn added() -> Vec<PathBuf> {
-    std::fs::read_to_string(added_file()).unwrap_or_default().lines().filter(|l| !l.trim().is_empty()).map(Into::into).collect()
+fn added() -> std::io::Result<Vec<PathBuf>> {
+    Ok(cfg::text_if_there(&added_file())?.unwrap_or_default().lines().filter(|l| !l.trim().is_empty()).map(Into::into).collect())
 }
 
 fn down(k: VIRTUAL_KEY) -> bool {
@@ -361,7 +361,7 @@ impl Browse {
     fn sidebar(&self, all: &[Drive]) {
         let cloud = known(&FOLDERID_SkyDrive);
         let mut v = self.view.borrow_mut();
-        v.side = sidebar(&v.usual, &added(), cloud.as_deref(), all);
+        v.side = sidebar(&v.usual, &added().unwrap_or_default(), cloud.as_deref(), all);
         v.hover = None;
         v.hold();
         drop(v);
@@ -633,7 +633,7 @@ impl Browse {
 
     /// Puts a folder into the sidebar, or takes it out again.
     fn favourite(&self, p: &Path, on: bool) {
-        let mut all = added();
+        let Ok(mut all) = added() else { return self.say("The list of folders cannot be read right now") };
         all.retain(|a| !same(a, p));
         if on && !self.view.borrow().usual.iter().any(|u| same(&u.2, p)) {
             all.push(p.into());
@@ -772,7 +772,7 @@ impl Browse {
         let ours = self.dragged.borrow().clone();
         let ours = Some(ours).filter(|o| o.len() == files.len() && o.iter().all(|t| files.contains(&t.path)));
         // Programs for archives delete their files as soon as we say that we are done with them.
-        let wait = files.iter().any(|f| inside(f, &std::env::temp_dir()));
+        let wait = files.iter().any(|f| inside_by_any_name(f, &std::env::temp_dir()));
         let before = self.work.get();
         self.act(move || Plan { what, things: ours.unwrap_or_else(|| deeds::things(files)) }, false);
         let mut m = MSG::default();
@@ -1561,6 +1561,17 @@ pub fn run(what: Option<PathBuf>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sidebar_that_cannot_be_read_is_not_an_empty_one() {
+        cfg::tests::with_folder("browse::tests::a_sidebar_that_cannot_be_read_is_not_an_empty_one", || {
+            assert!(added().unwrap().is_empty());
+            std::fs::write(added_file(), cfg::tests::utf16("C:\\caf\u{e9}\n\nC:\\one\n")).unwrap();
+            assert_eq!(added().unwrap(), [Path::new("C:\\caf\u{e9}"), Path::new("C:\\one")]);
+            let _held = cfg::tests::locked(&added_file());
+            assert!(added().is_err());
+        });
+    }
 
     #[test]
     fn the_look_is_remembered() {

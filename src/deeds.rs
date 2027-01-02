@@ -721,7 +721,7 @@ pub fn clip_text(owner: HWND) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::files::tests::Temp;
+    use crate::files::{full_name, tests::Temp};
     use std::collections::HashMap;
 
     /// A disk that only exists here.
@@ -868,14 +868,14 @@ mod tests {
     fn really(what: What, things: &[&Path]) -> Done {
         let p = Plan { what, things: things.iter().map(|p| Thing::at(p.to_path_buf()).unwrap()).collect() };
         let acts = p.acts(&look, &known()).unwrap();
-        assert!(within(&acts, Some(&std::env::temp_dir())));
+        assert!(within(&acts, Some(&full_name(&std::env::temp_dir()))));
         perform(&p.what, &acts, HWND::default(), true)
     }
 
     fn back(d: &Done) {
         let p = &d.undo.as_ref().expect("it can be taken back").plan;
         let acts = p.acts(&look, &known()).unwrap();
-        assert!(within(&acts, Some(&std::env::temp_dir())));
+        assert!(within(&acts, Some(&full_name(&std::env::temp_dir()))));
         let r = perform(&p.what, &acts, HWND::default(), true);
         assert_eq!(r.trouble, None);
     }

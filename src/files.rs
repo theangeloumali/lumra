@@ -5,7 +5,10 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     ffi::{OsStr, OsString},
     fs, io,
-    os::windows::{ffi::OsStrExt, fs::MetadataExt},
+    os::windows::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::MetadataExt,
+    },
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -584,6 +587,17 @@ pub fn inside(p: &Path, dir: &Path) -> bool {
     p.len() > d.len() && p[..d.len()] == d[..] && !p.iter().any(|c| c == "..")
 }
 
+pub fn full_name(p: &Path) -> PathBuf {
+    let given = wide(&p.to_string_lossy());
+    let mut full = vec![0u16; 32768];
+    let n = unsafe { GetLongPathNameW(PCWSTR(given.as_ptr()), Some(&mut full)) } as usize;
+    if n == 0 || n > full.len() { p.into() } else { OsString::from_wide(&full[..n]).into() }
+}
+
+pub fn inside_by_any_name(p: &Path, dir: &Path) -> bool {
+    inside(p, dir) || inside(p, &full_name(dir))
+}
+
 /// A drive for the sidebar.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Drive {
@@ -638,7 +652,7 @@ pub mod tests {
         pub fn new(name: &str) -> Self {
             let p = std::env::temp_dir().join(format!("lumra-test-{name}-{}-{}", std::process::id(), now()));
             fs::create_dir_all(&p).unwrap();
-            Self(p)
+            Self(full_name(&p))
         }
         pub fn file(&self, name: &str) -> PathBuf {
             let p = self.0.join(name);
@@ -651,6 +665,20 @@ pub mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn a_folder_is_known_by_its_short_name_too() {
+        let t = Temp::new("a long name for a folder");
+        let file = t.file("in.txt");
+        let long = wide(&t.0.to_string_lossy());
+        let mut short = [0u16; 1024];
+        let n = unsafe { GetShortPathNameW(PCWSTR(long.as_ptr()), Some(&mut short)) } as usize;
+        let short = PathBuf::from(String::from_utf16_lossy(&short[..n]));
+        assert_eq!(full_name(&short), full_name(&t.0));
+        assert!(inside_by_any_name(&full_name(&file), &short) && inside_by_any_name(&short.join("in.txt"), &short));
+        assert!(!inside_by_any_name(&t.0.with_extension("txt"), &short));
+        assert_eq!(full_name(Path::new("C:\\not there at all")), Path::new("C:\\not there at all"));
     }
 
     fn names(v: &[Item]) -> Vec<String> {

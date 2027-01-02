@@ -10,6 +10,10 @@ foreach ($n in 'Start_IrisRecommendations','ShowSyncProviderNotifications','Star
 '-- desktop'
 Get-ItemProperty 'HKCU:\Control Panel\Desktop' | Select-Object WallPaper, WallpaperStyle, TileWallpaper | Format-List | Out-String | ForEach-Object Trim
 "background type = $((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers' -ErrorAction SilentlyContinue).BackgroundType)"
+. "$PSScriptRoot\common.ps1"
+$walls = Read-Walls
+"slideshow = $($walls.slides -join ', ')  options = $($walls.options)  every $($walls.tick) ms  position = $($walls.position)"
+if (-not $walls.slides) { $walls.monitors | ForEach-Object { "picture of $($_.monitor) = $($_.picture)" } }
 '-- starts with Windows (this user)'
 $ok = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run' -ErrorAction SilentlyContinue
 (Get-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').Property | ForEach-Object { $s = $ok.$_; "{0,-42} {1}" -f $_, $(if ($s -and ($s[0] -band 1)) { 'off' } else { 'ON' }) }

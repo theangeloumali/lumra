@@ -17,7 +17,7 @@ public struct R { public int L, T, R2, B; }
 "@
 Real-Pixels
 $dir = Join-Path ([IO.Path]::GetTempPath()) "lumra-preview-$(Get-Date -Format yyyyMMddHHmmss)"
-$files = New-Item -ItemType Directory "$dir\files"
+$files = New-Item -ItemType Directory "$dir\pictures"
 (Get-Content "$root\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false').Replace('theme = "auto"', "theme = `"$Theme`"") | Set-Content "$dir\config.toml" -NoNewline
 $env:LUMRA_CONFIG = $dir
 $bad = 0

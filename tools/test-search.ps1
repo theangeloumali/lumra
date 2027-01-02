@@ -44,6 +44,7 @@ try {
     # A new file on each drive, made while the box is closed.
     $made = @()
     foreach ($d in Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3 AND FileSystem='NTFS'") {
+        fsutil usn queryjournal $d.DeviceID | Out-Null; if ($LASTEXITCODE) { "      $($d.DeviceID) has no change journal, so it is only read every ten minutes, left out"; continue }
         $at = if ($d.DeviceID -eq $env:SystemDrive) { [Environment]::GetFolderPath('MyDocuments') } else { "$($d.DeviceID)\" }
         $f = Join-Path $at "lumratest$PID$($d.DeviceID[0]).txt"
         try { Set-Content $f 'made by test-search.ps1' -ErrorAction Stop; $made += $f } catch { "      cannot write to $($d.DeviceID), left out" }

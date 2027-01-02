@@ -437,8 +437,8 @@ impl Desk {
         let a = app();
         // When nobody else has changed the file, only we have to know about this.
         let only_us = cfg::stamp() == a.cfg().stamp;
-        if cfg::set("widgets", key, value).is_ok() && only_us {
-            *a.cfg.borrow_mut() = Rc::new(cfg::Cfg::load());
+        if cfg::set("widgets", key, value).is_ok() && only_us && let Ok(c) = cfg::Cfg::read() {
+            *a.cfg.borrow_mut() = Rc::new(c);
         }
     }
 

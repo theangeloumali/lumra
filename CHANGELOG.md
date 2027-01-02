@@ -2,6 +2,29 @@
 
 The version is in `Cargo.toml` and `signin/Cargo.toml`, and a release has the tag `v` and that number. While it begins with 0, settings may still change between versions.
 
+## Unreleased
+
+- Preview shows PDFs at their right size when Windows makes everything larger. They were zoomed in, and the right and the bottom of each page were missing.
+- A settings file that cannot be read for a moment, or that was saved in an older text encoding, no longer costs the other settings, and the desktop keeps the ones it has until then. The same goes for the apps and folders in the Dock, the sidebar of Files and the list of wallpapers.
+- Uninstalling puts the earlier wallpaper back also when its path has letters that the PC's own code page does not know.
+- Uninstalling brings a slideshow back, and the picture of each screen. Before, the wallpaper of Lumra stayed on all of them.
+- The sign-in page no longer stays away after it was left quickly twice, with Esc or by signing in. Only crashes count.
+- The sign-in page only shows pictures that the account itself may open, and does not follow links to other places.
+- Search finds the files on drives in FAT32, such as the one of Google Drive. Before, it found none of them.
+- Files dragged out of an archive arrive also on PCs where Windows shortens the name of the temp folder, such as `RUNNER~1`. Before, Files did not wait for them there, and the archive program could delete them too early.
+- The release script writes its checksums in Windows PowerShell 5.1 too.
+
+## 0.2.2, 31 December 2026
+
+- Clicks beside and above the Dock reach the windows and the desktop below it.
+- A hidden Dock stays while the mouse rests on it.
+- Task Manager and other programs that run as administrator can be minimized and brought back from the Dock.
+
+## 0.2.1, 31 December 2026
+
+- The Dock and the Island appear when a full-screen window from before the start closes.
+- The edges and letters of a window stay smooth while it bends into the Dock.
+
 ## 0.2.0, 30 December 2026
 
 mac-shell is now **Lumra**, and Mac sign-in is **Lumra Sign-in**.

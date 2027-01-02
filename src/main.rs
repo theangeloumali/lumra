@@ -226,7 +226,8 @@ fn relayout() {
 
 /// Reads the settings file again and rebuilds everything that depends on it.
 pub fn apply_settings() {
-    *app().cfg.borrow_mut() = Rc::new(cfg::Cfg::load());
+    let Ok(cfg) = cfg::Cfg::read() else { return };
+    *app().cfg.borrow_mut() = Rc::new(cfg);
     app().gfx.use_font(&app().cfg().s("look.font", "Inter"));
     clips::apply(app().main);
     bind_hotkeys(app().main);
@@ -262,7 +263,7 @@ impl win::Win for Main {
                 switcher::check();
                 full::check();
                 self.resized(h, false);
-                if cfg::stamp() != a.cfg().stamp {
+                if a.cfg().is_out_of_date() {
                     apply_settings();
                 }
                 game::check();

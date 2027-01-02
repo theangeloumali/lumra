@@ -43,7 +43,7 @@ function Drag($x1, $y1, $x2, $y2) {
     Pause-Ms 250 }
 function Drop($x, $y) { Send dock 0x202 $x $y; [void](Wait { -not (Seen 'lifted icon') } 1500); [void][DS.W]::PostMessage((Win dock), 0x2A3, [IntPtr]0, [IntPtr]0); Pause-Ms 350 }
 # The menu of the dock itself, opened by a right click on the line in front of the bin.
-function Own-Menu { $t = @(Tiles); $a, $b = $t[-2], $t[-1]; Send dock 0x205 ([int](($a.X + $b.X) / 2)) ([int](($a.Y + $b.Y) / 2)); [void](Wait { Seen menu } 1500); Pause-Ms 100 }
+function Own-Menu { $t = @(Tiles); $at = 1..($t.Count - 1) | Sort-Object { [math]::Abs($t[$_].X - $t[$_ - 1].X) + [math]::Abs($t[$_].Y - $t[$_ - 1].Y) } | Select-Object -Last 1; $a, $b = $t[$at - 1], $t[$at]; Send dock 0x205 ([int](($a.X + $b.X) / 2)) ([int](($a.Y + $b.Y) / 2)); [void](Wait { Seen menu } 1500); Pause-Ms 100 }
 # Its rows: hiding, a line, the title, then Left, Bottom and Right.
 function Move-To($side) { Own-Menu; $r = Place menu; $y = @{ left = 79.5; bottom = 104.5; right = 129.5 }[$side]; Send menu 0x202 ($r.L + 60) ([int]($r.T + $y * $k)); Pause-Ms 700 }
 function Shot($name, $x, $y, $w, $h) {

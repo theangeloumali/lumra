@@ -19,6 +19,7 @@ Add-Type -Namespace T -Name W -MemberDefinition @"
 [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
 "@
 Real-Pixels
+$mid = [int]((Screen-Width) / 2); $floor = (Screen-Height) - 1; $away = [int]((Screen-Height) / 4)
 $dir = Join-Path ([IO.Path]::GetTempPath()) "lumra-stack-$(Get-Date -Format yyyyMMddHHmmss)"; $box = "$dir\Test Folder"
 New-Item -ItemType Directory $dir, $box, "$box\Inside", "$dir\two", "$dir\two\Dragged", "$dir\Chosen" | Out-Null
 (Get-Content "$PSScriptRoot\..\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false').Replace('files = true', 'files = false') | Set-Content "$dir\config.toml"
@@ -52,7 +53,7 @@ try {
     $t = @(Tiles); Check 'the folder stands beside the bin' ($t[-2] -like 'Test Folder |*' -and $t[-2] -like '*pinned=false*') "$($t.Count) icons"
     Click-Tile 'Test Folder |*'; Check 'a click opens it' (Until { (Sheet)[0] -like 'open=true*' }) (Sheet)[0]
     Check 'folders come first, then names' ((Names) -eq 'Inside,a.txt,b.txt,c.txt,picture.png,Files') (Names)
-    [void][T.W]::SetCursorPos(960, 300); Start-Sleep -Milliseconds 700; Shot 'stack-open'
+    [void][T.W]::SetCursorPos($mid, $away); Start-Sleep -Milliseconds 700; Shot 'stack-open'
     Click-On 'Inside'; Check 'a folder in it opens on the same sheet' ((Sheet)[0] -like '*deeper=true items=1*' -and (Names) -eq 'deep.txt,Files,Back') (Names)
     Click-On 'Back'; Check 'and there is a way back' ((Sheet)[0] -like '*deeper=false items=5*')
     Set-Content "$box\new.txt" 'n'; Check 'a new file appears by itself' (Until { (Names) -match 'new.txt' })
@@ -60,7 +61,7 @@ try {
     Click-Tile 'Test Folder |*'; [void](Until { (Sheet)[0] -like 'open=true*' }); Click-On 'a.txt'
     Check 'a click on a file opens it' ((Get-Content "$dir\files.txt" -Raw -ErrorAction SilentlyContinue) -match 'a\.txt') ((Get-Content "$dir\files.txt" -ErrorAction SilentlyContinue) -replace '.*\\', '')
     Check 'and closes the sheet' ((Sheet)[0] -like 'open=false*')
-    [void][T.W]::SetCursorPos(960, 300); $i = Index 'Test Folder |*'; & $exe dock-menu $i; Start-Sleep -Milliseconds 400; Shot 'stack-menu'
+    [void][T.W]::SetCursorPos($mid, $away); $i = Index 'Test Folder |*'; & $exe dock-menu $i; Start-Sleep -Milliseconds 400; Shot 'stack-menu'
     1..3 | ForEach-Object { Menu-Key 0x28 }; Menu-Key 0x0D; Check 'sorting is remembered' ((Get-Content "$dir\folders.txt" -Raw) -match '\| modified') ((Get-Content "$dir\folders.txt")[-1] -replace '.*\|', '|')
     Click-Tile 'Test Folder |*'; [void](Until { (Sheet)[0] -like 'open=true*' }); Check 'the newest is first then' ((Names) -match '^new.txt,') (Names)
     [void][T.W]::PostMessage((Win folder), 0x100, [IntPtr]0x1B, [IntPtr]0); Start-Sleep -Milliseconds 200; Check 'Escape closes it' ((Sheet)[0] -like 'open=false*')
@@ -69,7 +70,7 @@ try {
     Check 'a new app gets a dot' (Until { (Tile '*staying.exe*') -match 'windows=1' } 6000)
     [void]$app.CloseMainWindow(); $sw = [Diagnostics.Stopwatch]::StartNew()
     Check 'it stays, with a grey dot, when it goes on without a window' (Until { (Tile '*staying.exe*') -match 'background \| windows=0' } 5000) "$($sw.ElapsedMilliseconds) ms"
-    [void][T.W]::SetCursorPos(960, 300); Start-Sleep -Milliseconds 500; Shot 'stack-dot' 700 1060 520 130
+    [void][T.W]::SetCursorPos($mid, $away); Start-Sleep -Milliseconds 500; Shot 'stack-dot' 700 1060 520 130
     $i = Index '*staying.exe*'; & $exe dock-menu $i; Start-Sleep -Milliseconds 400; Shot 'stack-stop'; Menu-Key 0x26; Menu-Key 0x0D
     Check 'Stop Running in Background ends it' ($app.WaitForExit(4000)); Check 'in the polite way' ((Get-Content "$dir\ended.txt" -ErrorAction SilentlyContinue) -eq 'WindowsShutDown') (Get-Content "$dir\ended.txt" -ErrorAction SilentlyContinue)
     Check 'and its icon goes' (Until { -not (Tile '*staying.exe*') } 5000)
@@ -94,10 +95,10 @@ try {
     Check 'Add Folder... adds the chosen one' (Until { Tile 'Chosen |*' }) "$(@(Tiles).Count) icons"
 
     # A dock that hides.
-    (Get-Content "$dir\config.toml" -Raw).Replace('autohide = false', 'autohide = true') | Set-Content "$dir\config.toml"; [void][T.W]::SetCursorPos(960, 300)
+    (Get-Content "$dir\config.toml" -Raw).Replace('autohide = false', 'autohide = true') | Set-Content "$dir\config.toml"; [void][T.W]::SetCursorPos($mid, $away)
     Check 'the dock hides when told to' (Until { -not [T.W]::IsWindowVisible((Win dock)) } 5000)
-    [void][T.W]::SetCursorPos(960, 1199); [void](Until { [T.W]::IsWindowVisible((Win dock)) }); Start-Sleep -Milliseconds 500; Click-Tile 'Test Folder |*'; [void](Until { (Sheet)[0] -like 'open=true*' })
-    [void][T.W]::SetCursorPos(960, 300); Start-Sleep -Milliseconds 1500; Check 'it stays out while a folder is open' ([T.W]::IsWindowVisible((Win dock)) -and (Sheet)[0] -like 'open=true*')
+    [void][T.W]::SetCursorPos($mid, $floor); [void](Until { [T.W]::IsWindowVisible((Win dock)) }); Start-Sleep -Milliseconds 500; Click-Tile 'Test Folder |*'; [void](Until { (Sheet)[0] -like 'open=true*' })
+    [void][T.W]::SetCursorPos($mid, $away); Start-Sleep -Milliseconds 1500; Check 'it stays out while a folder is open' ([T.W]::IsWindowVisible((Win dock)) -and (Sheet)[0] -like 'open=true*')
     [void][T.W]::PostMessage((Win folder), 0x100, [IntPtr]0x1B, [IntPtr]0); Check 'and leaves after that' (Until { -not [T.W]::IsWindowVisible((Win dock)) })
     (Get-Content "$dir\config.toml" -Raw).Replace('autohide = true', 'autohide = false') | Set-Content "$dir\config.toml"; [void](Until { [T.W]::IsWindowVisible((Win dock)) } 5000)
 

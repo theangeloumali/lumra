@@ -468,7 +468,9 @@ impl Settings {
     /// Takes the settings from the file again and shows them.
     fn read(&self) {
         let a = app();
-        *a.cfg.borrow_mut() = Rc::new(Cfg::load());
+        if let Ok(c) = Cfg::read() {
+            *a.cfg.borrow_mut() = Rc::new(c);
+        }
         a.gfx.use_font(&a.cfg().s("look.font", "Inter"));
         let _ = self.show();
     }
@@ -880,7 +882,7 @@ fn small_screen(rt: &ID2D1RenderTarget, t: &D2D_RECT_F, s: f32, which: usize) ->
             rt.PushAxisAlignedClip(&big(rect(l, t.top, r, t.bottom)), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
             let ground = gradient(rt, &[stop(0.0, up), stop(1.0, down)], (t.left * s, t.top * s), (t.right * s, t.bottom * s))?;
             rt.FillRoundedRectangle(&part(0.0, 0.0, 82.0, 52.0, 8.0), &ground);
-            rt.FillRoundedRectangle(&part(0.0, 0.0, 82.0, 5.0, 2.0), &brush(rt, rgba(1.0, 1.0, 1.0, if light { bar } else { bar }))?);
+            rt.FillRoundedRectangle(&part(0.0, 0.0, 82.0, 5.0, 2.0), &brush(rt, rgba(1.0, 1.0, 1.0, bar))?);
             rt.FillRoundedRectangle(&part(13.0, 11.0, 69.0, 38.0, 4.0), &brush(rt, rgba(sheet, sheet, sheet + if light { 0.0 } else { 0.01 }, 1.0))?);
             rt.FillRoundedRectangle(&part(13.0, 11.0, 30.0, 38.0, 4.0), &brush(rt, rgba(0.5, 0.5, 0.55, 0.28))?);
             for (i, c) in [[1.0, 0.37, 0.34], [1.0, 0.74, 0.18], [0.16, 0.79, 0.26]].into_iter().enumerate() {

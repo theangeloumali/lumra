@@ -370,7 +370,7 @@ fn rest(n: usize, p: usize, q: usize, z: &Size, room: (f32, f32)) -> Vec<f32> {
     let left = room.0 + (room.1 - room.0 - total) / 2.0;
     let mid = |i: usize| left + i as f32 * step + z.icon / 2.0 + split * ((i >= p) as i32 + (two && i + q >= n) as i32) as f32;
     let cut = |i: usize| mid(i) - (z.icon + z.space + split) / 2.0;
-    (0..n).map(mid).chain([cut(p), cut(n - q), left - z.pad, left + total + z.pad]).collect()
+    (0..n).map(mid).chain([cut(p), cut(n.saturating_sub(q)), left - z.pad, left + total + z.pad]).collect()
 }
 
 /// The places of `rest` for the current mouse position, given as the position and how far the icons have grown (0 to 1).
@@ -817,7 +817,8 @@ impl Dock {
         let _t = trace::Span::new("reload");
         let known = |id: &str, name: &str| cat.by_id(id).cloned().unwrap_or(Entry { name: name.into(), id: id.into(), target: String::new() });
         let mut v = vec![Tile { entry: known(APPS, "Apps"), pinned: true, wins: vec![] }];
-        for id in pins() {
+        let shown = || self.tiles.borrow().iter().filter(|t| t.pinned && t.entry.id != APPS && t.entry.id != BIN).map(|t| t.entry.id.clone()).collect();
+        for id in pins().unwrap_or_else(|_| shown()) {
             let twice = v.iter().any(|t| t.entry.id.eq_ignore_ascii_case(&id));
             if !twice && (cat.by_id(&id).is_some() || id.contains(":\\")) {
                 v.push(Tile { entry: known(&id, &file_name(&id)), pinned: true, wins: vec![] });
@@ -1230,6 +1231,7 @@ impl Dock {
     fn put_down(&self) {
         let (Some(i), n, p) = (self.held_at(), self.tiles.borrow().len(), self.kept()) else { return self.cancel() };
         let Some((id, to)) = self.drag.borrow().as_ref().map(|d| (d.id.clone(), d.to)) else { return };
+        let Ok(saved) = pins() else { return self.cancel() };
         let old = self.tiles.borrow().clone();
         let (new, q) = order(n, p, self.tail(), i, to, !old[i].wins.is_empty());
         self.fly_home();
@@ -1239,7 +1241,7 @@ impl Dock {
                 pin(&id, false);
             } else {
                 let next = v[..q].iter().skip_while(|t| t.entry.id != id).nth(1).map(|t| t.entry.id.as_str());
-                save(&pin_before(pins(), &id, next));
+                save(&pin_before(saved, &id, next));
             }
             self.take(v);
             let _ = self.fit();
@@ -1508,9 +1510,9 @@ fn pin_file() -> std::path::PathBuf {
     cfg::dir().join("pins.txt")
 }
 
-pub fn pins() -> Vec<String> {
-    if let Ok(t) = fs::read_to_string(pin_file()) {
-        return t.lines().map(|l| l.trim().trim_start_matches('\u{feff}')).filter(|l| !l.is_empty() && !l.starts_with('#')).map(Into::into).collect();
+pub fn pins() -> std::io::Result<Vec<String>> {
+    if let Some(t) = cfg::text_if_there(&pin_file())? {
+        return Ok(t.lines().map(|l| l.trim().trim_start_matches('\u{feff}')).filter(|l| !l.is_empty() && !l.starts_with('#')).map(Into::into).collect());
     }
     // First start: copy what is pinned to the Windows taskbar.
     let cat = app().catalog.borrow().clone();
@@ -1530,7 +1532,7 @@ pub fn pins() -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     v.retain(|i| seen.insert(i.to_lowercase()));
     save(&v);
-    v
+    Ok(v)
 }
 
 fn save(v: &[String]) {
@@ -1539,7 +1541,7 @@ fn save(v: &[String]) {
 }
 
 fn pin(id: &str, on: bool) {
-    let mut v = pins();
+    let Ok(mut v) = pins() else { return };
     v.retain(|p| !p.eq_ignore_ascii_case(id));
     if on {
         v.push(id.into());
@@ -1663,6 +1665,28 @@ impl Win for Dock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dock_without_icons_yet_has_its_place() {
+        let z = Size { icon: 40.0, pad: 12.0, space: 10.0, mag: 1.5, gap: 6.0, label: 34.0 };
+        let at = rest(0, 0, 1, &z, (0.0, 1000.0));
+        assert_eq!(at.len(), 4);
+        assert!(at.iter().all(|x| (400.0..600.0).contains(x)), "{at:?}");
+    }
+
+    #[test]
+    fn pins_outlive_a_file_that_cannot_be_read() {
+        cfg::tests::with_folder("dock::tests::pins_outlive_a_file_that_cannot_be_read", || {
+            fs::write(pin_file(), cfg::tests::utf16("# mine\nchat\nmail\n")).unwrap();
+            pin("music", true);
+            let all = || fs::read_to_string(pin_file()).unwrap().lines().skip(1).collect::<Vec<_>>().join(" ");
+            assert_eq!(all(), "chat mail music");
+            let held = cfg::tests::locked(&pin_file());
+            pin("maps", true);
+            drop(held);
+            assert_eq!(all(), "chat mail music");
+        });
+    }
 
     const SIZE: Size = Size { icon: 50.0, pad: 16.0, space: 12.5, mag: 1.5, gap: 7.5, label: 42.5 };
     const SCREEN: (f32, f32) = (0.0, 1920.0);

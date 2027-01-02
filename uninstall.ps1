@@ -9,7 +9,7 @@ Remove-ItemProperty $RunKey 'Lumra' -ErrorAction SilentlyContinue
 if (Test-Path $Before) {
     $b = Get-Content $Before -Raw | ConvertFrom-Json
     foreach ($v in $b.values) { Set-Old $v }
-    if ((Read-Value 'HKCU:\Control Panel\Desktop' 'WallPaper') -like "$Home2*") { Set-Wallpaper $b.wallpaper }
+    if ($b.walls) { Restore-Walls $b.walls } elseif ((Read-Value 'HKCU:\Control Panel\Desktop' 'WallPaper') -like "$Home2*") { Set-Wallpaper $b.wallpaper }
     Remove-Item $Before
 }
 foreach ($f in 'lumra.exe', 'folds-dark.png', 'folds-light.png', 'dunes-dark.png', 'dunes-light.png', 'Inter.ttf', 'Inter-LICENSE.txt', 'hotkey.txt', 'started.txt', 'timer.txt', 'lock.txt', 'lock.before') { Remove-Item (Join-Path $Home2 $f) -ErrorAction SilentlyContinue }

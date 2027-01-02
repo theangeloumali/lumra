@@ -87,11 +87,15 @@ fn file() -> PathBuf {
 }
 
 /// As on a new Mac there is Downloads, until the user changes something.
+fn saved() -> std::io::Result<Vec<Folder>> {
+    Ok(match cfg::text_if_there(&file())? {
+        Some(t) => t.lines().map(|l| l.trim_start_matches('\u{feff}')).filter(|l| !l.starts_with('#')).filter_map(Folder::read).take(MOST).collect(),
+        None => known(&FOLDERID_Downloads).map(|path| Folder { path, order: Order::Added }).into_iter().collect(),
+    })
+}
+
 pub fn folders() -> Vec<Folder> {
-    match fs::read_to_string(file()) {
-        Ok(t) => t.lines().map(|l| l.trim_start_matches('\u{feff}')).filter(|l| !l.starts_with('#')).filter_map(Folder::read).take(MOST).collect(),
-        Err(_) => known(&FOLDERID_Downloads).map(|path| Folder { path, order: Order::Added }).into_iter().collect(),
-    }
+    saved().unwrap_or_default()
 }
 
 fn save(v: &[Folder]) {
@@ -114,7 +118,7 @@ pub fn changed() {
 
 /// Puts a folder into the dock.
 pub fn add(p: &Path) {
-    let mut v = folders();
+    let Ok(mut v) = saved() else { return };
     if p.is_dir() && v.len() < MOST && !v.iter().any(|f| same(&f.path, p)) {
         v.push(Folder { path: p.into(), order: Order::Name });
         save(&v);
@@ -122,7 +126,7 @@ pub fn add(p: &Path) {
 }
 
 fn change(p: &Path, f: impl Fn(&mut Folder) -> bool) {
-    let mut v = folders();
+    let Ok(mut v) = saved() else { return };
     v.retain_mut(|o| !same(&o.path, p) || f(o));
     save(&v);
 }
@@ -609,6 +613,21 @@ impl Win for Stack {
 mod tests {
     use super::*;
     use crate::files::tests::item;
+
+    #[test]
+    fn folders_outlive_a_file_that_cannot_be_read() {
+        cfg::tests::with_folder("stack::tests::folders_outlive_a_file_that_cannot_be_read", || {
+            fs::write(file(), cfg::tests::utf16("# mine\nC:\\one | added\n")).unwrap();
+            add(Path::new("C:\\Windows"));
+            let all = || fs::read_to_string(file()).unwrap().lines().skip(1).collect::<Vec<_>>().join(", ");
+            assert_eq!(all(), "C:\\one | added, C:\\Windows | name");
+            let held = cfg::tests::locked(&file());
+            add(Path::new("C:\\Users"));
+            change(Path::new("C:\\one"), |_| false);
+            drop(held);
+            assert_eq!(all(), "C:\\one | added, C:\\Windows | name");
+        });
+    }
 
     #[test]
     fn a_line_in_the_file_is_a_folder() {
