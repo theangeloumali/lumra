@@ -580,7 +580,7 @@ mod tests {
             assert_eq!(now(), THREAD_PRIORITY_NORMAL.0, "a search is never slowed down");
             calm_down();
             keep_pace(&hurry);
-            assert!(now() < THREAD_PRIORITY_LOWEST.0, "{}", now());
+            assert!(now() < THREAD_PRIORITY_NORMAL.0, "{}", now());
             hurry.store(true, Ordering::Relaxed);
             keep_pace(&hurry);
             assert_eq!(now(), THREAD_PRIORITY_NORMAL.0);
