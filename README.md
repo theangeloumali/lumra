@@ -8,7 +8,7 @@ A light, macOS style desktop for Windows 11: menu bar, Dock, Island, search, Ove
 
 <sub>[The same with sound](https://github.com/nylla8444/lumra/releases/download/v0.2.0/lumra-video.mp4) (mp4, 9 MB)</sub>
 
-- **Light.** 24 to 30 MB of memory and a 5.7 MB download. See [the numbers](#the-numbers).
+- **Light.** About 30 MB of memory with frosted glass, and about 130 MB with liquid glass, which needs the graphics card. See [the numbers](#the-numbers).
 - **Native.** No browser engine, and no graphics card needed.
 - **Careful.** Nothing is injected into other programs or into Windows. No administrator rights are needed.
 - **Yours.** A settings window, and one text file behind it.
@@ -101,11 +101,22 @@ Measured on 29 December 2026 on one laptop with Windows 11, an Intel Core i5-135
 
 So it is about as fast as Windows' index at what that is best at, and many times faster at the rest. The first list of both drives takes about 3 seconds to make, and bringing it up to date less than a millisecond.
 
+**What the glass costs.** Measured on 2 January 2027 on a PC with an AMD Ryzen 9 5950X, an NVIDIA graphics card and a 4K screen at 150%, with other programs running. One or two runs of each, so take small differences as chance.
+
+| | Frosted glass | Liquid glass |
+|---|---|---|
+| Memory 75 seconds after starting | 29 MB | 130 to 133 MB |
+| Processor while the mouse moves along the Dock | 7% of one core | 14 to 18% of one core |
+| Processor while a window moves behind the Dock | nothing | 5 to 7% of one core |
+| Processor at rest | under 1% of one core, mostly | under 1% of one core |
+
+Desktop Settings > Glass switches between them. With an app in full screen, the liquid glass gives its memory back.
+
 **Next to similar programs.** Only Lumra was measured here. The others are what their makers publish, on other PCs and with other features, so take it as a rough picture.
 
 | | Memory | Download |
 |---|---|---|
-| **Lumra** (measured as 0.1.0) | 24 MB after starting, 30 MB after six hours | 5.7 MB |
+| **Lumra** (measured as 0.1.0, without liquid glass) | 24 MB after starting, 30 MB after six hours | 5.7 MB |
 | [WacOS](https://github.com/smartworldarafath/WacOS) | 350 to 500 MB, and about 100 MB for its file window | not stated |
 | [Muelle 0.1.55](https://github.com/crafter-station/Muelle) | not stated | 8.3 MB |
 | [Seelen UI 2.9.0](https://github.com/eythaann/Seelen-UI) | not stated | 45.4 MB |
