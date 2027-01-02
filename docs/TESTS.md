@@ -29,6 +29,7 @@ The scripts in `tools` test the running program. Quit Lumra before you run them.
 - `test-motion` films a window that is minimised and an app that starts.
 - `test-apps` does that with six real programs, started with empty profiles and closed again.
 - `test-glass` checks that the dock shows the colours that are behind it now.
+- `test-rest` covers the screen with a full-screen window and checks that Lumra gives the memory of the liquid glass back, and that the dock comes back with glass and with the same colours.
 - `test-ask` answers the question before a restart or shutdown, and the PC never really restarts: a copy with its own settings folder (`LUMRA_CONFIG`) only writes down what it would have done.
 - `test-curtain` checks our lock screen without locking the PC. With `-Live` Windows starts it as a screen saver, without a password (run that in a normal terminal).
 - `test-lock` checks that Windows' lock screen follows the wallpaper, without changing either of them.

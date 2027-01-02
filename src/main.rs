@@ -202,6 +202,7 @@ fn fullscreen(on: bool) {
     if let Some(d) = app().dock.get() {
         d.cover(on);
     }
+    lens::cover(on);
     if let Some(i) = app().island.get() {
         i.cover(on);
     }

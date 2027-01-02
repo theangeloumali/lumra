@@ -14,7 +14,7 @@ use windows::{
         Foundation::*,
         Graphics::{
             Direct2D::Common::D2D_RECT_F,
-            Direct3D::{Fxc::D3DCompile, *},
+            Direct3D::*,
             Direct3D11::*,
             Dxgi::{Common::*, *},
             Gdi::HRGN,
@@ -30,6 +30,7 @@ pub const MOST: usize = 16;
 const QUICK: Duration = Duration::from_millis(33);
 const SLOW: Duration = Duration::from_millis(264);
 const AGAIN: Duration = Duration::from_secs(1);
+const PATIENCE: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Look {
@@ -75,6 +76,7 @@ struct State {
     told: Vec<Told>,
     asked: u64,
     look: Option<Look>,
+    covered: bool,
     device: Option<Shared>,
     areas: Vec<RECT>,
     dirty: Vec<RECT>,
@@ -149,6 +151,13 @@ pub fn set(look: Option<Look>) -> bool {
     h.was_on.swap(now, Ordering::Relaxed) != now
 }
 
+pub fn cover(on: bool) {
+    let Some(h) = HUB.get() else { return };
+    if std::mem::replace(&mut h.state().covered, on) != on {
+        h.wake();
+    }
+}
+
 pub fn tell(scene: Scene) {
     let Some(h) = HUB.get() else { return };
     if h.state().put(scene) {
@@ -175,6 +184,11 @@ fn rest_after(failures: u32) -> Duration {
     Duration::from_secs(1 << failures.clamp(1, 4) >> 1)
 }
 
+fn until_rest(covered: bool, glass: usize, idle: &mut Option<Instant>, now: Instant) -> Option<Duration> {
+    *idle = (covered && glass == 0).then(|| idle.unwrap_or(now));
+    idle.map(|since| PATIENCE.saturating_sub(now - since))
+}
+
 fn touches(a: &RECT, b: &RECT) -> bool {
     a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
 }
@@ -183,8 +197,12 @@ fn holds(a: &RECT, b: &RECT) -> bool {
     a.left <= b.left && a.top <= b.top && a.right >= b.right && a.bottom >= b.bottom
 }
 
-fn needed(s: &Shape, screen: &RECT) -> Option<RECT> {
-    let pad = 24.0 * s.scale;
+fn blur(frost: f32) -> f32 {
+    if frost < 0.5 { frost * 14.0 } else { 7.0 + (frost - 0.5) * 38.0 }
+}
+
+fn needed(s: &Shape, frost: f32, screen: &RECT) -> Option<RECT> {
+    let pad = (12.0 + 2.0 * blur(frost)) * s.scale;
     let all = s.pieces.iter().map(|p| p.rect).filter(|r| r.right > r.left && r.bottom > r.top).reduce(|a, b| D2D_RECT_F { left: a.left.min(b.left), top: a.top.min(b.top), right: a.right.max(b.right), bottom: a.bottom.max(b.bottom) })?;
     let r = RECT {
         left: (s.at.0 + (all.left - pad).floor() as i32).max(screen.left),
@@ -195,10 +213,15 @@ fn needed(s: &Shape, screen: &RECT) -> Option<RECT> {
     (r.right > r.left && r.bottom > r.top).then_some(r)
 }
 
-fn roomy(r: &RECT, screen: &RECT) -> RECT {
-    let step = 128;
-    let (down, up) = (|v: i32| v.div_euclid(step) * step, |v: i32| (v + step - 1).div_euclid(step) * step);
-    RECT { left: down(r.left).max(screen.left), top: down(r.top).max(screen.top), right: up(r.right).min(screen.right), bottom: up(r.bottom).min(screen.bottom) }
+fn grid(s: &Shape, frost: f32) -> i32 {
+    if blur(frost) * s.scale > 20.0 { 32 } else { 16 }
+}
+
+fn roomy(r: &RECT, across: i32, screen: &RECT) -> RECT {
+    let along = 128;
+    let (x, y) = if r.right - r.left >= r.bottom - r.top { (along, across) } else { (across, along) };
+    let (down, up) = (|v: i32, step: i32| v.div_euclid(step) * step, |v: i32, step: i32| (v + step - 1).div_euclid(step) * step);
+    RECT { left: down(r.left, x).max(screen.left), top: down(r.top, y).max(screen.top), right: up(r.right, x).min(screen.right), bottom: up(r.bottom, y).min(screen.bottom) }
 }
 
 fn pace(now: Duration, changed: bool) -> Duration {
@@ -260,16 +283,8 @@ struct Brush {
     facts: ID3D11Buffer,
 }
 
-fn compiled(entry: PCSTR, target: PCSTR) -> Result<ID3DBlob> {
-    let text = include_str!("lens.hlsl");
-    let mut code = None;
-    unsafe { D3DCompile(text.as_ptr() as *const _, text.len(), None, None, None, entry, target, 1 << 15, 0, &mut code, None)? };
-    code.ok_or_else(|| E_FAIL.into())
-}
-
-fn bytes(b: &ID3DBlob) -> &[u8] {
-    unsafe { std::slice::from_raw_parts(b.GetBufferPointer() as *const u8, b.GetBufferSize()) }
-}
+const VERTEX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/vs.cso"));
+const PIXEL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ps.cso"));
 
 fn device(software: bool) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
     let (mut d, mut c) = (None, None);
@@ -283,10 +298,9 @@ impl Brush {
         let (device, context) = device(software)?;
         unsafe {
             let _ = device.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
-            let (v, p) = (compiled(s!("vs"), s!("vs_5_0"))?, compiled(s!("ps"), s!("ps_5_0"))?);
             let (mut vertex, mut pixel, mut even, mut facts) = (None, None, None, None);
-            device.CreateVertexShader(bytes(&v), None, Some(&mut vertex))?;
-            device.CreatePixelShader(bytes(&p), None, Some(&mut pixel))?;
+            device.CreateVertexShader(VERTEX, None, Some(&mut vertex))?;
+            device.CreatePixelShader(PIXEL, None, Some(&mut pixel))?;
             let clamp = D3D11_TEXTURE_ADDRESS_CLAMP;
             device.CreateSamplerState(&D3D11_SAMPLER_DESC { Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR, AddressU: clamp, AddressV: clamp, AddressW: clamp, MaxLOD: f32::MAX, ..Default::default() }, Some(&mut even))?;
             device.CreateBuffer(&D3D11_BUFFER_DESC { ByteWidth: size_of::<Facts>() as u32, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() }, None, Some(&mut facts))?;
@@ -520,7 +534,7 @@ impl Work {
     }
 
     fn step(&mut self, b: &Brush, s: &Scene, asked: u64, n: &Now) -> Result<()> {
-        let Some(need) = needed(&s.shape, &n.screen) else {
+        let Some(need) = needed(&s.shape, n.look.frost, &n.screen) else {
             if self.dressed.take().is_some() {
                 dress(s, false);
             }
@@ -535,7 +549,7 @@ impl Work {
         let outside = !holds(&self.shot, &need);
         let mut redraw = self.drawn != asked || self.look != Some(n.look);
         if outside || (self.stale && now >= self.due) {
-            let changed = self.look_behind(b, HWND(s.hwnd as *mut _), roomy(&need, &n.screen))?;
+            let changed = self.look_behind(b, HWND(s.hwnd as *mut _), roomy(&need, grid(&s.shape, n.look.frost), &n.screen))?;
             self.pace = pace(self.pace, changed);
             self.due = now + self.pace;
             redraw |= changed;
@@ -593,15 +607,17 @@ fn draw() {
     let mut brush: Option<Brush> = None;
     let mut works: HashMap<isize, (Scene, Work)> = HashMap::new();
     let mut rest: Option<Instant> = None;
+    let mut idle: Option<Instant> = None;
     let mut failures = 0;
     loop {
-        let (look, list, dirty, moved) = {
+        let (look, covered, list, dirty, moved) = {
             let mut s = h.state();
             let list: Vec<(Scene, u64)> = s.told.iter().map(|t| (t.scene.clone(), t.asked)).collect();
-            (s.look, list, std::mem::take(&mut s.dirty), std::mem::take(&mut s.moved))
+            (s.look, s.covered, list, std::mem::take(&mut s.dirty), std::mem::take(&mut s.moved))
         };
         let now = Instant::now();
         rest = rest.filter(|r| now < *r);
+        let left = until_rest(covered, list.len(), &mut idle, now);
         let resting = rest.is_some();
         works.retain(|id, (s, _)| {
             let keep = look.is_some() && !resting && list.iter().any(|(s, _)| s.hwnd == *id);
@@ -611,7 +627,7 @@ fn draw() {
             }
             keep
         });
-        let Some(look) = look else {
+        let Some(look) = look.filter(|_| left != Some(Duration::ZERO)) else {
             brush = None;
             h.ready.store(false, Ordering::Relaxed);
             let mut s = h.state();
@@ -669,7 +685,7 @@ fn draw() {
         h.drawn.notify_all();
         h.watch.notify_all();
         let now = Instant::now();
-        pause(wake, works.values().filter_map(|(_, w)| w.waits(now)).chain(rest.map(|r| r.saturating_duration_since(now))).min());
+        pause(wake, works.values().filter_map(|(_, w)| w.waits(now)).chain(rest.map(|r| r.saturating_duration_since(now))).chain(left).min());
     }
 }
 
@@ -771,8 +787,10 @@ mod tests {
     }
 
     fn painted(s: &Shape, look: &Look, colour: impl Fn(i32, i32) -> [u8; 3]) -> Vec<[u8; 4]> {
+        painted_from(RECT { left: 60, top: 160, right: 340, bottom: 360 }, s, look, colour)
+    }
+    fn painted_from(shot: RECT, s: &Shape, look: &Look, colour: impl Fn(i32, i32) -> [u8; 3]) -> Vec<[u8; 4]> {
         let b = Brush::new(true).unwrap();
-        let shot = RECT { left: 60, top: 160, right: 340, bottom: 360 };
         let (w, h) = (shot.right - shot.left, shot.bottom - shot.top);
         let data: Vec<u8> = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).flat_map(|(x, y)| { let [r, g, b] = colour(x + shot.left - s.at.0, y + shot.top - s.at.1); [b, g, r, 255] }).collect();
         let p = b.picture(w as u32, h as u32).unwrap();
@@ -838,12 +856,43 @@ mod tests {
     #[test]
     fn only_what_lies_behind_the_glass_is_read() {
         let s = shape(vec![piece(10.0, 10.0, 90.0, 50.0), piece(100.0, 60.0, 190.0, 110.0)]);
-        let r = needed(&s, &screen()).unwrap();
-        assert_eq!(r, RECT { left: 86, top: 186, right: 314, bottom: 334 });
-        let wide = roomy(&r, &screen());
-        assert!(holds(&wide, &r) && wide == RECT { left: 0, top: 128, right: 384, bottom: 384 });
-        assert_eq!(needed(&shape(vec![]), &screen()), None);
-        assert_eq!(needed(&Shape { at: (2000, 0), ..s }, &screen()), None);
+        let r = needed(&s, 0.0, &screen()).unwrap();
+        assert_eq!(r, RECT { left: 98, top: 198, right: 302, bottom: 322 });
+        assert_eq!(needed(&s, 1.0, &screen()).unwrap(), RECT { left: 46, top: 146, right: 354, bottom: 374 }, "strong blur reaches further");
+        let wide = roomy(&r, 16, &screen());
+        assert!(holds(&wide, &r) && wide == RECT { left: 0, top: 192, right: 384, bottom: 336 }, "{wide:?}");
+        let tall = RECT { left: 20, top: 100, right: 90, bottom: 700 };
+        assert_eq!(roomy(&tall, 16, &screen()), RECT { left: 16, top: 0, right: 96, bottom: 768 });
+        assert_eq!(needed(&shape(vec![]), 0.5, &screen()), None);
+        assert_eq!(needed(&Shape { at: (2000, 0), ..s }, 0.5, &screen()), None);
+    }
+
+    #[test]
+    fn a_tight_strip_shows_the_same_picture_as_the_whole_screen() {
+        let busy = |x: i32, y: i32| [(x * 7 + y * 3) as u8, if (x / 9 + y / 7) % 2 == 0 { 230 } else { 25 }, (x * x / 40 + y * 5) as u8];
+        for (frost, scale, text) in [(0.0, 1.0, false), (0.42, 1.0, false), (0.42, 1.5, false), (0.42, 1.5, true), (0.7, 1.5, false), (1.0, 1.5, false)] {
+            let look = Look { frost, bend: 1.0, shine: 1.0 };
+            let s = Shape { at: (137, 411), size: (700, 130), tint: [0.2, 0.2, 0.2, 0.2], scale, text, ..shape(vec![piece(30.0, 30.0, 670.0, 100.0)]) };
+            let all = RECT { left: 0, top: 0, right: 1024, bottom: 1024 };
+            let tight = roomy(&needed(&s, frost, &all).unwrap(), grid(&s, frost), &all);
+            let (a, b) = (painted_from(all, &s, &look, busy), painted_from(tight, &s, &look, busy));
+            let most = a.iter().zip(&b).flat_map(|(a, b)| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b))).max().unwrap();
+            assert!(most <= 2, "frost {frost}, scale {scale}, text {text}: {most} of 255 off");
+        }
+    }
+
+    #[test]
+    fn memory_is_given_back_only_after_a_while_in_full_screen() {
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let mut idle = None;
+        assert_eq!(until_rest(false, 0, &mut idle, at(0)), None, "a dock that hides by itself comes back at once");
+        assert_eq!(until_rest(true, 1, &mut idle, at(1)), None, "a menu over a film");
+        assert_eq!(until_rest(true, 0, &mut idle, at(2)), Some(PATIENCE));
+        assert_eq!(until_rest(true, 0, &mut idle, at(5)), Some(PATIENCE - Duration::from_secs(3)));
+        assert_eq!(until_rest(true, 0, &mut idle, at(60)), Some(Duration::ZERO));
+        assert_eq!(until_rest(false, 0, &mut idle, at(61)), None);
+        assert_eq!(until_rest(true, 0, &mut idle, at(62)), Some(PATIENCE), "the next film starts anew");
     }
 
     #[test]
