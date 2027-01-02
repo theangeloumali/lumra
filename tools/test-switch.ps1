@@ -170,7 +170,7 @@ try {
     Get-Process lumra | ForEach-Object { "      memory: private $([math]::Round($_.PrivateMemorySize64/1MB,1)) MB" }
 } catch { Check 'the test ran to its end' $false "$_ (line $($_.InvocationInfo.ScriptLineNumber))" } finally {
     foreach ($k in $ALT, $SHIFT, $TAB) { try { [T.W]::keybd_event($k, 0, 2, [UIntPtr]::Zero) } catch { "could not release key $k" } }
-    try { & $exe quit; [void](Wait-For { -not (Get-Process lumra -ErrorAction SilentlyContinue) } 3000) } catch { "quit: $_" }
+    try { & $exe quit; [void](Wait-For { -not (Get-Process lumra -ErrorAction SilentlyContinue) } 10000) } catch { "quit: $_" }
     try { Get-Process lumra -ErrorAction SilentlyContinue | Where-Object Path -eq $exe | Stop-Process -Force } catch { "stop: $_" }
     foreach ($p in $mine) { try { if (-not $p.HasExited) { $p.Kill(); [void]$p.WaitForExit(2000) } } catch { "window: $_" } }
     try { Remove-Item $dir -Recurse -Force } catch { "folder: $_" }

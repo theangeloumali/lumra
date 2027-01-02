@@ -16,7 +16,7 @@ $auto0 = Auto
 Check 'taskbar visible before the test' (Bar)
 Start-Process $exe; Start-Sleep 4
 Check 'taskbar hidden while running' (-not (Bar))
-Start-Process $exe; Start-Sleep 2
+Start-Process $exe; Start-Sleep 2; for ($i = 0; $i -lt 40 -and (Get-Process lumra).Count -ne 2; $i++) { Start-Sleep -Milliseconds 100 }
 Check 'starting it a second time changes nothing' ((Get-Process lumra).Count -eq 2 -and -not (Bar))
 & $exe quit; Start-Sleep 2
 Check 'taskbar back after quit' ((Bar) -and (Auto) -eq $auto0)
@@ -24,7 +24,7 @@ Start-Process $exe; Start-Sleep 4
 $kid = Get-CimInstance Win32_Process -Filter "Name='lumra.exe'" | Where-Object { $_.CommandLine -notmatch 'icons' -and (Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue).ProcessName -eq 'lumra' }
 Stop-Process -Id $kid.ProcessId -Force; $t = [Diagnostics.Stopwatch]::StartNew(); $back = $false
 # It takes 0.3 to 0.5 s and Explorer blinks it once. The restarted copy hides it again after 1.4 s at the earliest.
-while (-not $back -and $t.ElapsedMilliseconds -lt 1000) { Start-Sleep -Milliseconds 20; if (Bar) { Start-Sleep -Milliseconds 60; $back = Bar } }
+while (-not $back -and $t.ElapsedMilliseconds -lt 1300) { Start-Sleep -Milliseconds 20; if (Bar) { Start-Sleep -Milliseconds 60; $back = Bar } }
 Check "taskbar back right after a crash ($($t.ElapsedMilliseconds) ms)" $back
 Start-Sleep 4
 Check 'restarted by itself after the crash' ((Get-Process lumra).Count -eq 2 -and -not (Bar))

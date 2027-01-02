@@ -62,6 +62,7 @@ try {
     $old = @((Tiles).Name)
     $form = New-Object Windows.Forms.Form; $form.Text = 'test window'; $form.StartPosition = 'Manual'; $form.AutoScaleMode = 'None'; $form.BackColor = [Drawing.Color]::FromArgb(255, 220, 40); $form.SetBounds(620, 220, 700, 500); $form.Show(); $form.Activate(); Pause-Ms 700
     $bar = (Place bar).B; $start = @(Tiles); $free = Room; $own = @($start | Where-Object { $_.Name -notin $old })[0].Name
+    if (-not $own) { throw 'another PowerShell window is open, so the test window has no icon of its own: close it, or run this with a copy of powershell.exe' }
     Check 'it starts at the bottom' (@($start.Y | Sort-Object -Unique).Count -eq 1 -and $start[0].Y -gt $sh - 80 -and (Saved side) -eq '"bottom"') "windows have $(Say $free)"
     foreach ($side in 'left', 'right') {
         $left = $side -eq 'left'; Move-To $side; $t = @(Tiles); $d = Place dock; $r = Room; $x = $t[0].X
@@ -79,7 +80,7 @@ try {
 
         [void](Wait { $q = @(Tiles); $q[1].Y -eq $t[1].Y -and $q[3].Y -eq $t[3].Y } 4000) # at rest again
         $was = Pins; Drag $x $t[1].Y $x $t[3].Y; $to = @(Tiles)[1].To; $g = Seen 'lifted icon'; Drop $x $t[3].Y; $now = Pins
-        Check "${side}: an icon can be dragged to another place" ($g -and $to -eq 'Pin(2)' -and $now -eq (($was -split ' ')[1, 2, 0, 3] -join ' ')) "$was, then $now"
+        Check "${side}: an icon can be dragged to another place" ($g -and $to -eq 'Pin(2)' -and $now -eq ((@(1, 2, 0) + 3..(($was -split ' ').Count - 1) | ForEach-Object { ($was -split ' ')[$_] }) -join ' ')) "$was, then $now"
         $far = $(if ($left) { $x + 260 } else { $x - 260 }); Drag $x $t[2].Y $far $t[2].Y; $to = @(Tiles)[2].To; Shot "$side-remove" $sx 0 520 $sh
         [void][DS.W]::PostMessage((Win dock), 0x312, [IntPtr]1, [IntPtr]0); [void](Wait { -not (Seen 'lifted icon') }); Drop $far $t[2].Y
         Check "${side}: far from the edge it says that it will be removed, and Escape puts it back" ($to -eq 'Gone' -and (Pins) -eq $now) $to

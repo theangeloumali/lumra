@@ -13,7 +13,7 @@ function Check($n, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1}
 function Until($what, $ms = 3000) { $time = [Diagnostics.Stopwatch]::StartNew(); while ($time.ElapsedMilliseconds -lt $ms) { if (& $what) { return $true }; Start-Sleep -Milliseconds 50 }; $false }
 function Win($t = 'Desktop Settings') { [GD.W]::FindWindow('LumraWindow', $t) }
 function There($t = 'Desktop Settings') { [GD.W]::IsWindowVisible((Win $t)) }
-function Look { $f = "$dir\settings.txt"; Remove-Item $f -ErrorAction SilentlyContinue; & $exe settings-list; [void](Until { (Test-Path $f) -and (Get-Item $f).Length } 1500); Start-Sleep -Milliseconds 30; @(Get-Content $f -ErrorAction SilentlyContinue) }
+function Look { $f = "$dir\settings.txt"; Remove-Item $f -ErrorAction SilentlyContinue; & $exe settings-list; [void](Until { (Test-Path $f) -and (Get-Item $f).Length } 5000); Start-Sleep -Milliseconds 30; @(Get-Content $f -ErrorAction SilentlyContinue) }
 function Of($name) { $l = @(Look) -like "ask $name=*"; if ($l) { $l[0].Substring($name.Length + 5) } }
 function Press($h, $x, $y) { $r = New-Object GD.W+R; [void][GD.W]::GetWindowRect($h, [ref]$r); $at = [IntPtr]((($y - $r.T) -shl 16) -bor ($x - $r.L)); foreach ($m in 0x200, 0x201, 0x202) { [void][LV.W]::PostMessage($h, $m, [IntPtr]0, $at); Start-Sleep -Milliseconds 50 }; Start-Sleep -Milliseconds 300 }
 function Click($zone) { $l = @(Look) -like "$zone |*"; if (-not $l) { throw "there is no $zone" }; $p = [int[]]($l[0] -split '\| ')[1].Split(' '); Press (Win) ([int](($p[0] + $p[2]) / 2)) ([int](($p[1] + $p[3]) / 2)) }

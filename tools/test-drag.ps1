@@ -34,7 +34,7 @@ function Tiles {
     [void](Wait { (Test-Path "$dir\dock.txt") -and (Get-Item "$dir\dock.txt").Length })
     foreach ($l in @(Get-Content "$dir\dock.txt" -ErrorAction SilentlyContinue)) {
         $f = $l -split ' \| '; [pscustomobject]@{ Name = $f[0]; Id = $f[1]; Pinned = $l -match 'pinned=true'; X = [int]($l -replace '.*\| x=(-?\d+).*', '$1'); To = $(if ($l -match 'lands at ([^|]+?) \|') { $Matches[1] }); Open = [int]($l -replace '.*windows=') } } }
-function Shown { (@(Tiles | Where-Object Pinned).Name | Select-Object -Skip 1 | Select-Object -SkipLast 1) -join ' ' }
+function Shown { (@(Tiles | Where-Object Pinned).Id | Select-Object -Skip 1 | Select-Object -SkipLast 1 | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) }) -join ' ' }
 function Saved { @(Get-Content "$dir\pins.txt" | Where-Object { $_ -and $_ -notlike '#*' } | ForEach-Object { if ($_ -match 'charmap') { 'charmap' } else { [IO.Path]::GetFileNameWithoutExtension($_) } }) -join ' ' }
 function Map-At { $i = 0; foreach ($t in Tiles) { if ($t.Id -match 'charmap') { return $i }; $i++ }; -1 }
 # A mouse message to the dock for this place on the screen. 0x201 is down, 0x200 a move with the button down, 0x202 up.
@@ -54,7 +54,7 @@ function Shot($name) { if ($Shots) { Assert-Covered 300 800 1320 400 $cover; & "
 $start = New-Object G.W+P; [void][G.W]::GetCursorPos([ref]$start); $map = $null; $cover = $null; $cfg0 = $env:LUMRA_CONFIG
 $dir = Join-Path ([IO.Path]::GetTempPath()) "lumra-drag-$(Get-Date -Format yyyyMMddHHmmss)"
 New-Item -ItemType Directory $dir | Out-Null; $env:LUMRA_CONFIG = $dir
-(Get-Content "$PSScriptRoot\..\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false') | Set-Content "$dir\config.toml"
+(Get-Content "$PSScriptRoot\..\config.default.toml" -Raw).Replace('apps = "taskbar"', 'apps = "own"').Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false') | Set-Content "$dir\config.toml"
 $names = 'winver', 'msinfo32', 'dxdiag', 'mstsc'
 Set-Content "$dir\pins.txt" (($names | ForEach-Object { "C:\Windows\System32\$_.exe" }) + 'NotInstalled!App')  # the last one cannot be shown but must stay in the list
 try {
@@ -63,7 +63,7 @@ try {
     if ($start.Y -ge (Dock).T) { throw 'the mouse is on the dock, move it away and start again' }
     if ($Shots) { $cover = Start-Cover "$PSScriptRoot\..\assets\folds-dark.png" 60 }
     $first = Desk; $t = @(Tiles); $x = $t.X; $step = $x[1] - $x[0]; $n = $t.Count
-    Check 'the dock starts with the saved order' ((Shown) -eq 'winver msinfo32 dxdiag mstsc') "$n icons, $step pixels apart"
+    Check 'the dock starts with the saved order' ((Shown) -eq 'winver msinfo32 dxdiag mstsc') "$n icons, $step pixels apart: $(Shown)"
 
     Take $x[1] $x[3]; $h = Tiles; Check 'a dragged icon is lifted and shows where it lands' ((Ghost) -and $h[1].To -eq 'Pin(2)') $h[1].To; Shot gap
     Check 'nothing is saved before it is let go' ((Saved) -eq 'winver msinfo32 dxdiag mstsc NotInstalled!App')
@@ -121,7 +121,7 @@ try {
     try { if ($Mouse) { [void][G.W]::SetCursorPos($start.X, $start.Y) } } catch { "could not put the mouse back: $_" }
     try { if ($map -and -not $map.HasExited) { $map.Kill() } } catch { "could not close Character Map: $_" }
     try { if ($cover) { Stop-Process $cover -ErrorAction SilentlyContinue } } catch { }
-    try { & $exe quit; [void](Wait { -not (Get-Process lumra -ErrorAction SilentlyContinue) } 4000) } catch { "could not quit: $_" }
+    try { & $exe quit; [void](Wait { -not (Get-Process lumra -ErrorAction SilentlyContinue) } 10000) } catch { "could not quit: $_" }
     try { Get-Process lumra -ErrorAction SilentlyContinue | Sort-Object StartTime | Stop-Process -Force; & $exe restore } catch { "could not stop it: $_" }
     try { $env:LUMRA_CONFIG = $cfg0; Remove-Item $dir -Recurse -Force } catch { "could not delete $dir" }
 }

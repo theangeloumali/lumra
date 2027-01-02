@@ -2,7 +2,8 @@
 param([string]$Exe = "$PSScriptRoot\..\target\release\lumra.exe")
 $ErrorActionPreference = 'Stop'
 if (Get-Process lumra -ErrorAction SilentlyContinue) { 'Lumra is already running, quit it first'; exit 2 }
-Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing, System.Drawing.Primitives, System.Windows.Forms.Primitives, System.ComponentModel.Primitives -TypeDefinition @"
+$parts = 'System.Windows.Forms', 'System.Drawing'; if ($PSEdition -eq 'Core') { $parts += 'System.Drawing.Primitives', 'System.Windows.Forms.Primitives', 'System.ComponentModel.Primitives' }
+Add-Type -ReferencedAssemblies $parts -TypeDefinition @"
 using System; using System.Drawing; using System.Runtime.InteropServices; using System.Windows.Forms;
 public class Cover : Form { // Frame: like Snipping Tool's while it records. Otherwise: like a game or a video.
   public bool Frame;

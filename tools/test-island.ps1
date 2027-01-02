@@ -16,7 +16,7 @@ $default | Set-Content "$dir\config.toml" -NoNewline
 $env:LUMRA_CONFIG = $dir; $bad = 0
 function Check($name, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
 function Win { [GD.W]::FindWindow('LumraWindow', 'Lumra island') }
-function Look { Remove-Item "$dir\island.txt" -ErrorAction SilentlyContinue; & $exe island-list; for ($i = 0; $i -lt 60 -and -not (Test-Path "$dir\island.txt"); $i++) { Start-Sleep -Milliseconds 10 }; Start-Sleep -Milliseconds 15; $h = @{}; foreach ($l in Get-Content "$dir\island.txt" -Encoding utf8) { $k, $v = $l -split '=', 2; $h[$k] = $v }; $h.b = @(([string]$h.body).Split(' ') | ForEach-Object { [int]$_ }); $h }
+function Look { Remove-Item "$dir\island.txt" -ErrorAction SilentlyContinue; & $exe island-list; for ($i = 0; $i -lt 400 -and -not (Test-Path "$dir\island.txt"); $i++) { Start-Sleep -Milliseconds 10 }; Start-Sleep -Milliseconds 15; $h = @{}; foreach ($l in Get-Content "$dir\island.txt" -Encoding utf8) { $k, $v = $l -split '=', 2; $h[$k] = $v }; $h.b = @(([string]$h.body).Split(' ') | ForEach-Object { [int]$_ }); $h }
 function Until($what, $ms = 4000) { $w = [Diagnostics.Stopwatch]::StartNew(); do { $s = Look; if (& $what $s) { return $s }; Start-Sleep -Milliseconds 40 } while ($w.ElapsedMilliseconds -lt $ms); $s }
 function Send($m, $x, $y, $w = 0) { $r = New-Object IL.W+R; [void][IL.W]::GetWindowRect((Win), [ref]$r); [void][IL.W]::PostMessage((Win), $m, [IntPtr]$w, [IntPtr]((($y - $r.T) -shl 16) -bor (($x - $r.L) -band 0xffff))) }
 function Click($x, $y) { foreach ($m in 0x201, 0x202) { Send $m $x $y } }

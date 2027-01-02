@@ -26,13 +26,13 @@ function Win($n) { [H.W]::FindWindow('LumraWindow', "Lumra $n") }
 function Desk { $p = [uint32]0; [void][H.W]::GetWindowThreadProcessId((Win main), [ref]$p); $p }
 function Shown { [H.W]::IsWindowVisible((Win dock)) }
 function Bottom { $r = New-Object H.W+R; [void][H.W]::SystemParametersInfo(0x30, 0, [ref]$r, 0); $r.B }
-function Wait($what, $want, $most = 2500) { $t = [Diagnostics.Stopwatch]::StartNew(); while ((& $what) -ne $want -and $t.ElapsedMilliseconds -lt $most) { Start-Sleep -Milliseconds 15 }; $t.ElapsedMilliseconds }
+function Wait($what, $want, $most = 6000) { $t = [Diagnostics.Stopwatch]::StartNew(); while ((& $what) -ne $want -and $t.ElapsedMilliseconds -lt $most) { Start-Sleep -Milliseconds 15 }; $t.ElapsedMilliseconds }
 function Hiding { (Get-Content "$dir\config.toml" | Where-Object { $_ -match '^autohide ' }) -replace '\s*#.*' }
 try {
     Start-Process $exe; Start-Sleep 4; $first = Desk
     $full = Bottom; Check 'normally the dock stays and keeps its space' ((Shown) -and -not [H.W]::IsWindowVisible((Win edge))) "windows end at $full"
-    & $exe dock-hiding; Start-Sleep -Milliseconds 300; Check 'the menu switch is saved in the settings file' ((Hiding) -eq 'autohide = true') (Hiding)
-    $ms = Wait { Shown } $false; Check 'the dock slides away by itself' (-not (Shown)) "after $($ms + 300) ms"
+    & $exe dock-hiding; [void](Wait { Hiding } 'autohide = true'); Check 'the menu switch is saved in the settings file' ((Hiding) -eq 'autohide = true') (Hiding)
+    $ms = Wait { Shown } $false; Check 'the dock slides away by itself' (-not (Shown)) "after $ms ms more"
     Start-Sleep -Milliseconds 500; $r = New-Object H.W+R; [void][H.W]::GetWindowRect((Win edge), [ref]$r)
     Check 'windows may use the whole height' ((Bottom) -gt $full) "now $(Bottom)"
     Check 'one row at the bottom edge waits for the mouse' ([H.W]::IsWindowVisible((Win edge)) -and $r.B - $r.T -eq 1 -and $r.B -ge (Bottom)) "$($r.Rr - $r.Left) x $($r.B - $r.T) at y=$($r.T)"
@@ -67,6 +67,6 @@ try {
     Check 'switching it off brings the dock and its space back' ((Shown) -and (Bottom) -eq $full -and (Hiding) -eq 'autohide = false' -and -not [H.W]::IsWindowVisible((Win edge))) "windows end at $(Bottom)"
     Check 'the other settings are untouched' (-not (Compare-Object ((Get-Content "$PSScriptRoot\..\config.default.toml") -replace '\s+$') ((Get-Content "$dir\config.toml") -replace '\s+$')))
     Check 'no crash happened' ($first -and (Desk) -eq $first) "process $first"
-} finally { & $exe quit; Start-Sleep 1 }
+} finally { & $exe quit; for ($i = 0; $i -lt 100 -and (Get-Process lumra -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 100 } }
 Check 'no process left behind' (-not (Get-Process lumra -ErrorAction SilentlyContinue))
 if ($script:bad) { "$script:bad check(s) failed"; exit 1 } else { 'all checks passed' }

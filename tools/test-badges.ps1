@@ -29,7 +29,7 @@ try {
     if ($Shots) { New-Item -ItemType Directory -Force $Shots | Out-Null; $cover = Start-Cover "$root\assets\folds-dark.png" 90 }
     Start-Process $exe; Start-Sleep 4; $before = @((Icons).Id)
     $app = Start-Process charmap.exe -PassThru; [void](Until { $app.Refresh(); $app.MainWindowHandle -ne [IntPtr]::Zero } 8000)
-    [void](Until { $script:id = @((Icons).Id | Where-Object { $_ -notin $before })[0]; $script:id }); if ($script:id -notlike '*charmap*') { throw 'the character map is not in the dock' }
+    [void](Until { $script:id = @((Icons).Id | Where-Object { $_ -notin $before -and $_ -like '*charmap*' })[0]; $script:id } 10000); if (-not $script:id) { throw 'the character map is not in the dock' }
     $other = Start-Process powershell.exe -ArgumentList '-NoProfile -WindowStyle Hidden -Command "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.Text = ''badge test''; [Windows.Forms.Application]::Run($f)"' -PassThru -WindowStyle Hidden
     $form = [IntPtr]::Zero; [void](Until { $script:form = [GD.W]::FindWindow([NullString]::Value, 'badge test'); $script:form -ne [IntPtr]::Zero } 10000); [void][BD.W]::ShowWindow($form, 5); Start-Sleep -Milliseconds 300; Front $form
     Check 'without notifications there is no badge' ((Badge) -eq 0) (Badge)
@@ -55,7 +55,13 @@ try {
     & $exe quit; [void](Until { -not (Get-Process lumra -ErrorAction SilentlyContinue) } 6000); Remove-Item $notes; Settings $on; Start-Process $exe; Start-Sleep 7
     function Looks { [int][regex]::Match([string]@(Ask 'banner-list' 'banner.txt')[0], 'looks=(\d+)').Groups[1].Value }
     $a = Looks; Start-Sleep 12; $b = Looks; Check 'looking at the list does not bring the next look' ($a -ge 1 -and $b - $a -le 2) "$a, and $b after 12 s"
+    & $exe quit; [void](Until { -not (Get-Process lumra -ErrorAction SilentlyContinue) } 6000); $wide = Screen-Width; $high = Screen-Height; $half = [int]($wide / 2)
+    Write-Notes (Notes 3 0); Set-Content "$dir\update.txt" '99.0.0'; $env:LUMRA_SCREENS = "0,0,$half,$high,96;$half,0,$half,$high,96"; Start-Process $exe; Start-Sleep 8; $env:LUMRA_SCREEN = 2
+    Check 'the dock on the second screen has the badge too' (Until { (Badge) -eq 3 } 8000) (Badge)
+    Write-Notes (Notes 1 0); Check 'and follows when the number changes' (Until { (Badge) -eq 1 } 8000) (Badge)
+    Check 'its menu bar knows about the newer version' (@(Ask 'bar-list' 'bar.txt') -contains 'update=Some("99.0.0")')
+    Remove-Item Env:\LUMRA_SCREEN, Env:\LUMRA_SCREENS
     Check 'no crash happened' ([bool](Get-Process lumra -ErrorAction SilentlyContinue))
 } catch { "stopped: $_ at line $($_.InvocationInfo.ScriptLineNumber)"; $script:bad++ } finally {
-    & $exe quit; foreach ($p in $app, $other, $cover) { if ($p -and -not $p.HasExited) { Stop-Process $p -ErrorAction SilentlyContinue } }; Start-Sleep 2; Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
+    Remove-Item Env:\LUMRA_SCREEN, Env:\LUMRA_SCREENS -ErrorAction SilentlyContinue; & $exe quit; foreach ($p in $app, $other, $cover) { if ($p -and -not $p.HasExited) { Stop-Process $p -ErrorAction SilentlyContinue } }; Start-Sleep 2; Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
 if ($script:bad) { "$script:bad check(s) failed"; exit 1 } else { 'all checks passed' }

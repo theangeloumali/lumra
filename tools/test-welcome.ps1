@@ -47,7 +47,8 @@ try {
     [void](Until { [GD.W]::IsWindowVisible([GD.W]::FindWindow([NullString]::Value, 'Lumra test backdrop')) } 15000); Start-Sleep 1; $f = [GD.W]::GetForegroundWindow()
     Begin ''; [void](Until { There } 12000); Start-Sleep -Milliseconds 700; $r = New-Object WC.W+R; [void][WC.W]::GetWindowRect((Win), [ref]$r)
     $p = New-Object GD.W+P; $p.X = ($r.L + $r.Ri) / 2; $p.Y = ($r.T + $r.B) / 2; $kept = [GD.W]::GetForegroundWindow() -eq $f
-    Check 'over an app in use it lies on top' ([GD.W]::GetAncestor([GD.W]::WindowFromPoint($p), 2) -eq (Win)) $(if ($kept) { 'and that app keeps the keyboard' } else { 'and has the keyboard' })
+    $over = [GD.W]::GetAncestor([GD.W]::WindowFromPoint($p), 2); $whose = [uint32]0; [void][GD.W]::GetWindowThreadProcessId($over, [ref]$whose); if ($over -ne (Win)) { "      there is a window of $((Get-Process -Id $whose).ProcessName)" }
+    Check 'over an app in use it lies on top' ($over -eq (Win)) $(if ($kept) { 'and that app keeps the keyboard' } else { 'and has the keyboard' })
     End; Check 'it closes with the desktop' (-not (Get-Process lumra -ErrorAction SilentlyContinue))
 } catch { "stopped: $_ at line $($_.InvocationInfo.ScriptLineNumber)"; $script:bad++ } finally {
     & $exe quit; if ($cover -and -not $cover.HasExited) { Stop-Process $cover -ErrorAction SilentlyContinue }; Start-Sleep 2; Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
