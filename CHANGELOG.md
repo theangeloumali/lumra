@@ -10,6 +10,7 @@ The version is in `Cargo.toml` and `signin/Cargo.toml`, and a release has the ta
 - Liquid glass looks only at the strip behind it, which takes a fifth less work while a window moves there, and it is ready 0.2 seconds sooner after the start.
 - While a full-screen app hides the glass, its graphics memory is given back after 10 seconds, about half of what Lumra uses. When the app closes, the glass is frosted for a moment until the liquid one is ready.
 - Opening the app grid, menus and search with liquid glass no longer takes a little more memory each time. Windows never gives back what it keeps for the glass behind a window, so Lumra uses one for everything now.
+- After the start the Dock comes with its icons. It was an empty bar across the screen before, until the list of apps had been read.
 - Badges, and the dot for a newer version, show on the Dock and menu bar of every screen.
 - A click on the Dock icon of an app whose windows are all minimised brings one of them back. The list of windows comes only when the app is in front.
 - An update installs exactly the version you agreed to. When a newer one came out in the meantime, nothing is changed and you can look again.

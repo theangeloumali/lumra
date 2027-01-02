@@ -29,7 +29,7 @@ function Bottom { $r = New-Object H.W+R; [void][H.W]::SystemParametersInfo(0x30,
 function Wait($what, $want, $most = 6000) { $t = [Diagnostics.Stopwatch]::StartNew(); while ((& $what) -ne $want -and $t.ElapsedMilliseconds -lt $most) { Start-Sleep -Milliseconds 15 }; $t.ElapsedMilliseconds }
 function Hiding { (Get-Content "$dir\config.toml" | Where-Object { $_ -match '^autohide ' }) -replace '\s*#.*' }
 try {
-    Start-Process $exe; Start-Sleep 4; $first = Desk
+    Start-Process $exe; [void](Wait { Shown } $true 12000); Start-Sleep 2; $first = Desk
     $full = Bottom; Check 'normally the dock stays and keeps its space' ((Shown) -and -not [H.W]::IsWindowVisible((Win edge))) "windows end at $full"
     & $exe dock-hiding; [void](Wait { Hiding } 'autohide = true'); Check 'the menu switch is saved in the settings file' ((Hiding) -eq 'autohide = true') (Hiding)
     $ms = Wait { Shown } $false; Check 'the dock slides away by itself' (-not (Shown)) "after $ms ms more"

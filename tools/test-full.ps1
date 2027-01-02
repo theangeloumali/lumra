@@ -38,7 +38,7 @@ $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
 $frame = $game = $null
 $was = [Windows.Forms.Cursor]::Position; [void][F]::SetCursorPos(960, 600) # a mouse left at the bottom edge would keep the dock open
 try {
-    Start-Process $Exe; Rest 4000
+    Start-Process $Exe; for ($i = 0; $i -lt 60 -and -not (Dock); $i++) { Rest 200 }; Rest 2000
     Check 'dock and menu bar are there' ((Dock) -and (Bar))
     $frame = Open $true; Rest 2500
     Check 'Windows takes the recording frame for a full-screen app' (Says) '(or this test proves nothing)'

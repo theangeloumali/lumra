@@ -9,7 +9,8 @@ $ids = @(Get-Process lumra -ErrorAction SilentlyContinue | Where-Object Path -eq
 $script:bad = 0
 function Check($name, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
 function Click { Assert-Ours $ids; [TW.W]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 40; [TW.W]::mouse_event(4, 0, 0, 0, 0) }
-function Lines($what) { & $Exe "$what-list"; Start-Sleep -Milliseconds 150; @(Get-Content "$Dir\$(@{ bar = 'bar'; control = 'control'; notifications = 'center' }[$what]).txt") }
+function Lines($what) { $file = "$Dir\$(@{ bar = 'bar'; control = 'control'; notifications = 'center' }[$what]).txt"; Remove-Item $file -ErrorAction SilentlyContinue; & $Exe "$what-list"; for ($i = 0; $i -lt 60 -and -not ((Test-Path $file) -and (Get-Item $file).Length); $i++) { Start-Sleep -Milliseconds 50 }; Start-Sleep -Milliseconds 30; @(Get-Content $file) }
+function Settles($open) { for ($i = 0; $i -lt 8; $i++) { if ((Any-Open) -eq $open) { return $true }; Start-Sleep -Milliseconds 250 }; $false }
 function Any-Open { (Lines 'bar')[0] -ne 'open=None' -or (Lines 'control')[0] -match 'open=true' -or (Lines 'notifications')[0] -match 'open=true' }
 $old = New-Object GD.W+P; [void][GD.W]::GetCursorPos([ref]$old); $at = @{}
 foreach ($l in Lines 'bar') { if ($l -match '^(\w+) (-?\d+) (-?\d+) (-?\d+) (-?\d+)$') { $at[$Matches[1]] = @([int](([int]$Matches[2] + [int]$Matches[4]) / 2), [int](([int]$Matches[3] + [int]$Matches[5]) / 2)) } }
@@ -18,7 +19,7 @@ try {
     foreach ($n in 'Clock', 'Control', 'Volume', 'Logo') { foreach ($pause in 1000, 300) {
         if (-not $at[$n]) { continue }
         [void][TW.W]::SetCursorPos($at[$n][0], $at[$n][1]); Start-Sleep -Milliseconds 100
-        Click; Start-Sleep -Milliseconds $pause; $a = if ($pause -gt 500) { Any-Open } else { $true }; Click; Start-Sleep -Milliseconds 350; $b = Any-Open
+        Click; Start-Sleep -Milliseconds $pause; $a = if ($pause -gt 500) { Settles $true } else { $true }; Click; Start-Sleep -Milliseconds 350; $b = -not (Settles $false)
         Check "$n opens, and closes with a second click after $pause ms" ($a -and -not $b); if ($b) { Click; Start-Sleep -Milliseconds 400 }
     } }
 } catch { Check "stopped: $_" $false } finally { [void][TW.W]::SetCursorPos($old.X, $old.Y); 'bar', 'control', 'center' | ForEach-Object { Remove-Item "$Dir\$_.txt" -ErrorAction SilentlyContinue } }

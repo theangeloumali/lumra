@@ -746,7 +746,7 @@ impl Dock {
 
     /// Switches the windows on or off. A hidden dock costs nothing, not even its blur.
     fn appear(&self) {
-        let on = !self.covered.get() && self.shown.get() > 0.0;
+        let on = can_be_seen(self.covered.get(), self.shown.get(), self.tiles.borrow().len());
         if on == self.visible.replace(on) && on {
             return;
         }
@@ -967,7 +967,11 @@ impl Dock {
         }
         self.take(v);
         self.fit()?;
-        self.render()
+        self.render()?;
+        if !self.visible.get() {
+            self.appear();
+        }
+        Ok(())
     }
 
     /// Finds the apps that run without a window. One that is not pinned stays in the dock then, as long as it was seen open.
@@ -1646,6 +1650,10 @@ fn chosen(wins: &[HWND], last: HWND, front: HWND) -> Option<HWND> {
     Some(last).filter(|h| wins.contains(h) && (wins.len() == 1 || *h == front))
 }
 
+fn can_be_seen(covered: bool, shown: f32, icons: usize) -> bool {
+    !covered && shown > 0.0 && icons > 0
+}
+
 fn in_front() -> HWND {
     let h = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) };
     if unsafe { IsIconic(h) }.as_bool() { HWND::default() } else { h }
@@ -1941,6 +1949,14 @@ impl Win for Dock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_empty_dock_is_not_shown_while_the_apps_are_still_read() {
+        assert!(!can_be_seen(false, 1.0, 0), "only an empty bar would be there");
+        assert!(can_be_seen(false, 1.0, 3));
+        assert!(!can_be_seen(true, 1.0, 3), "behind a full screen app");
+        assert!(!can_be_seen(false, 0.0, 3), "hidden at the edge");
+    }
 
     #[test]
     fn a_click_opens_the_window_that_asks() {
