@@ -188,7 +188,7 @@ impl Center {
         let hwnd = create(w!("lumra center"), true)?;
         let m = Rc::new(Self {
             hwnd,
-            glass: Glass::new(c)?,
+            glass: Glass::new(c).and_then(|g| g.liquid(crate::glass::Kind::Text))?,
             pace: Pace::new(hwnd, STEP),
             icons: Icons::new(hwnd),
             surf: Default::default(),

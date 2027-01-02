@@ -89,7 +89,7 @@ impl Bar {
         let a = app();
         let h = (a.cfg().n("bar.height", 28.0, 20.0, 60.0) * a.scale).round() as i32;
         if !a.trying.get() {
-            self.y.set(appbar::reserve(self.hwnd, ABE_TOP, h, a.sw, a.sh).top); // moves every full window, so only once
+            self.y.set(appbar::reserve(self.hwnd, ABE_TOP, h).top); // moves every full window, so only once
         }
         *self.surf.borrow_mut() = Some(Surface::new(&a.gfx, self.hwnd, a.sw, h)?);
         self.pick_ink();
@@ -305,6 +305,13 @@ impl Bar {
         }
     }
 
+    fn own_menu(&self, x: i32) -> Result<()> {
+        close_all();
+        app().menu().show(At::Below(x, self.bottom() + (4.0 * app().scale) as i32), own_items())?;
+        self.opened.set(None);
+        self.refresh()
+    }
+
     pub fn click(&self, z: Zone) -> Result<()> {
         let a = app();
         let x = self.zones.borrow().iter().find(|i| i.2 == z).map_or(0.0, |i| i.0) as i32;
@@ -376,6 +383,8 @@ pub fn close_all() {
 
 /// Average brightness (0 to 1) of a part of the screen.
 fn luma(x: i32, y: i32, w: i32, h: i32) -> f32 {
+    let o = crate::screens::here();
+    let (x, y) = (x + o.left, y + o.top);
     unsafe {
         let scr = GetDC(None);
         let dc = CreateCompatibleDC(Some(scr));
@@ -450,7 +459,7 @@ fn logo_items() -> Vec<Item> {
         Item::new("Activity Monitor...", || crate::own::ACTIVITY.open(0)),
         Item::new("Task Manager", || apps::run("taskmgr.exe", "")),
         // The Windows taskbar still holds the tray icons of other programs.
-        Item::new(if taskbar::is_hidden_by_us() { "Show Windows Taskbar" } else { "Hide Windows Taskbar" }, taskbar::toggle),
+        taskbar_item(),
         Item::line(),
         Item::new("Lock Screen", crate::lock::lock),
         Item::new("Sleep", || unsafe { let _ = SetSuspendState(false, false, false); }),
@@ -458,7 +467,27 @@ fn logo_items() -> Vec<Item> {
         Item::new("Shut Down...", || { let _ = ask(false); }),
         Item::line(),
         Item::new("Restart Lumra", crate::restart),
-        Item::new("Quit Lumra", || unsafe { PostQuitMessage(0) }),
+        Item::new("Quit Lumra", crate::quit),
+    ]
+}
+
+pub fn taskbar_item() -> Item {
+    Item::new(if taskbar::is_hidden_by_us() { "Show Windows Taskbar" } else { "Hide Windows Taskbar" }, taskbar::toggle)
+}
+
+fn own_items() -> Vec<Item> {
+    vec![
+        Item::new("Menu Bar Settings...", || crate::settings::open(crate::settings::BAR)),
+        Item::new("Desktop Settings...", || crate::settings::open(0)),
+        Item::new("Wallpaper...", || crate::settings::open(crate::settings::WALLPAPER)),
+        Item::new("Edit Widgets...", crate::widgets::edit),
+        Item::line(),
+        Item::new(crate::dock::hiding_label(), crate::dock::toggle_hiding),
+        taskbar_item(),
+        Item::line(),
+        Item::new("Open Settings File", crate::settings::open_file),
+        Item::new("Restart Lumra", crate::restart),
+        Item::new("Quit Lumra", crate::quit),
     ]
 }
 
@@ -562,7 +591,7 @@ impl Win for Bar {
                 let mut p = POINT::default();
                 // It stayed on that title after all.
                 if GetCursorPos(&mut p).is_ok() && WindowFromPoint(p) == self.hwnd
-                    && let Some(z) = self.other(p.x)
+                    && let Some(z) = self.other(p.x - crate::screens::here().left)
                 {
                     let _ = self.click(z);
                 }
@@ -577,6 +606,9 @@ impl Win for Bar {
                     close_all();
                 }
             }
+            WM_RBUTTONUP => {
+                let _ = self.own_menu(lo(l));
+            }
             WM_MOUSEWHEEL => {
                 sys::change_volume(if (w.0 >> 16) as i16 > 0 { 4 } else { -4 });
                 let _ = self.refresh();
@@ -584,9 +616,8 @@ impl Win for Bar {
             appbar::NOTIFY => match w.0 as u32 {
                 ABN_FULLSCREENAPP => crate::full::said(l.0 != 0),
                 ABN_POSCHANGED => {
-                    let a = app();
                     let hh = self.surf.borrow().as_ref().map_or(0, |s| s.h);
-                    self.y.set(appbar::reserve(self.hwnd, ABE_TOP, hh, a.sw, a.sh).top);
+                    self.y.set(appbar::reserve(self.hwnd, ABE_TOP, hh).top);
                 }
                 _ => {}
             },

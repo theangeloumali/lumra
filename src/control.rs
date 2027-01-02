@@ -146,7 +146,7 @@ impl Control {
     pub fn new(c: &Compose) -> Result<Rc<Self>> {
         let m = Rc::new(Self {
             hwnd: create(w!("lumra control"), true)?,
-            glass: Glass::new(c)?,
+            glass: Glass::new(c).and_then(|g| g.liquid(crate::glass::Kind::Text))?,
             surf: Default::default(),
             shown: Default::default(),
             pos: Default::default(),
@@ -493,7 +493,8 @@ impl Control {
             let ink = brush(rt, a.ink(1.0))?;
             let soft = brush(rt, a.ink(0.70))?;
             let white = brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?;
-            let accent = brush(rt, rgba(0.0, 0.48, 1.0, 1.0))?;
+            let hue = crate::hue::now(light);
+            let (accent, sign_on) = (brush(rt, hue.accent)?, brush(rt, if hue.select.a < 1.0 { rgba(0.11, 0.11, 0.13, 1.0) } else { hue.accent })?);
             let off = brush(rt, a.ink(0.15))?;
             let warm = brush(rt, a.ink(0.07))?;
             let name = a.gfx.font_cut(13.0 * s, 600)?;
@@ -511,10 +512,10 @@ impl Control {
                     rt.FillEllipse(&e(0.0), &off);
                 }
                 if hot(p) {
-                    rt.FillEllipse(&e(0.0), &brush(rt, if on { rgba(0.0, 0.3, 0.8, 0.10) } else { a.ink(0.10) })?);
+                    rt.FillEllipse(&e(0.0), &brush(rt, if on { rgba(0.0, 0.0, 0.0, 0.08) } else { a.ink(0.10) })?);
                 }
                 let n = if plain { 23.0 } else { 20.0 };
-                sign(rt, of, big(rect(x - r, y - r, x + r, y + r)), n * s, if on { &accent } else { &ink })
+                sign(rt, of, big(rect(x - r, y - r, x + r, y + r)), n * s, if on { &sign_on } else { &ink })
             };
             // Wi-Fi, Bluetooth and dark mode
             let (none, waiting) = (Radios::default(), now.radios.is_none());

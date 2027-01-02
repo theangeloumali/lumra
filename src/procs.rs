@@ -202,7 +202,7 @@ pub fn about(file: &str, pids: &[u32]) -> About {
 }
 
 /// The description in the file of a program, such as "Firefox".
-fn description(path: &str) -> Option<String> {
+pub fn description(path: &str) -> Option<String> {
     if path.is_empty() {
         return None;
     }

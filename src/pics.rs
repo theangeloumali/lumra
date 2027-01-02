@@ -26,6 +26,10 @@ pub struct Pic {
 }
 
 impl Pic {
+    pub fn new(w: u32, h: u32, px: Vec<u32>) -> Self {
+        Self { w, h, px }
+    }
+
     pub fn of(p: Pixels) -> Self {
         Self { w: p.size, h: p.size, px: p.data.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect() }
     }
@@ -115,11 +119,19 @@ pub fn wishes(dir: Option<&Path>, i: &Item, n: i32) -> Vec<Wish> {
     let text = path.to_string_lossy().into_owned();
     let icon = if OWN.contains(&end.as_str()) && !i.away() { Key { what: format!("{text} {}", i.date), n } } else { Key { what: format!(".{end}"), n } };
     let mut v = vec![];
-    if is_image(i) && !i.away() {
+    if (is_image(i) || end == "pdf" && n >= COVER) && !i.away() {
         v.push(Wish { key: Key { what: format!("{text} {}", i.date), n }, from: From::Image(path) });
     }
     v.push(Wish { key: icon, from: From::Icon(text) });
     v
+}
+
+const COVER: i32 = 128;
+const LARGEST_ICON: i32 = 256;
+
+pub fn large_wishes(dir: Option<&Path>, i: &Item, n: i32) -> Vec<Wish> {
+    let large = wishes(dir, i, n).into_iter().filter(|w| matches!(w.from, From::Image(_)));
+    large.chain(wishes(dir, i, n.min(LARGEST_ICON))).collect()
 }
 
 type Shot = (Key, Option<Pic>);
@@ -223,6 +235,9 @@ impl Pics {
 }
 
 fn small(path: &Path, n: u32) -> Result<Pic> {
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+        return crate::reader::cover(path, n).map(|(w, h, px)| Pic { w, h, px }).ok_or_else(Error::empty);
+    }
     fitted(path, n, n)
 }
 

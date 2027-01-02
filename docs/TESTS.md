@@ -9,6 +9,8 @@ The scripts in `tools` test the running program. Quit Lumra before you run them.
 - `test-keys.sh`, `test-lists.sh` and `test-activity.sh` use real keys and a real mouse, and only do that in a virtual machine: for the Windows key and Windows+Tab, for the lists in the menu bar, and for Activity Monitor.
 - `test-vm.sh` runs one of the other scripts on the desktop of that virtual machine.
 - `test-dock-side` moves the dock to all sides of the screen.
+- `test-screens` splits the screen into two with different scaling (`LUMRA_SCREENS`), and looks at the bars, the docks and what happens when one of the copies ends.
+- `test-tiles` moves windows of its own with the keys and the mouse, and touches the corners of the screen.
 - `test-twice` clicks the titles of the running menu bar twice with the real mouse.
 - `test-widgets` adds, moves and removes widgets.
 - `test-files` works with files that it makes itself, and sends one of them through the Recycle Bin and back.

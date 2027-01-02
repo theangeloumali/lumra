@@ -4,6 +4,7 @@ use crate::{
     app::{self, App},
     apps,
     cfg::Cfg,
+    deeds,
     gfx::*,
     glass::{Compose, Glass},
     menu::Menu,
@@ -11,6 +12,7 @@ use crate::{
 };
 use std::{
     cell::{Cell, Ref, RefCell},
+    path::Path,
     rc::Rc,
 };
 use windows::{
@@ -97,6 +99,16 @@ pub fn front(h: HWND) {
     }
 }
 
+pub fn preview(p: &Path) {
+    if deeds::only_told(&format!("Preview {p:?}")) {
+        return;
+    }
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    if let Ok(e) = std::env::current_exe() {
+        let _ = std::process::Command::new(e).arg(PREVIEW.word).arg(p).spawn();
+    }
+}
+
 /// Lets the desktop bring a window of ours to the front (26) or minimise it (27), because the dock and its animation are there.
 fn hand(what: usize, h: HWND) -> bool {
     unsafe {
@@ -111,6 +123,22 @@ pub fn of(h: HWND) -> Option<&'static Own> {
     ALL.get(n.checked_sub(1)?).copied()
 }
 
+const SETTINGS_CHANGED: usize = 2;
+
+pub fn tell_settings() {
+    for h in windows() {
+        let _ = unsafe { PostMessageW(Some(h), crate::COMMAND, WPARAM(SETTINGS_CHANGED), LPARAM(0)) };
+    }
+}
+
+pub fn read_settings(me: &dyn Inside) {
+    let Ok(c) = Cfg::read() else { return };
+    let a = app::app();
+    *a.cfg.borrow_mut() = Rc::new(c);
+    a.gfx.use_font(&a.cfg().s("look.font", "Inter"));
+    me.settings();
+}
+
 /// Closes them, when the desktop is quit.
 pub fn close_all() {
     for h in windows() {
@@ -119,7 +147,7 @@ pub fn close_all() {
 }
 
 /// The shared state with only what a window of its own needs.
-fn install(gfx: Gfx, compose: Compose, scale: f32, main: HWND) -> &'static App {
+pub fn install(gfx: Gfx, compose: Compose, scale: f32, main: HWND) -> &'static App {
     let (sw, sh) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
     let a = app::install(App {
         gfx,
@@ -178,6 +206,9 @@ pub trait Inside {
     }
     /// It has another size, and is drawn next.
     fn resized(&self) {}
+    fn settings(&self) {
+        let _ = app::app().tint(&self.frame().glass).and_then(|()| self.render());
+    }
 }
 
 /// How close to the edge the mouse can change the size.
@@ -339,6 +370,10 @@ pub fn msg(me: &dyn Inside, h: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<Opt
                 let (w, h) = f.size();
                 let hit = f.least.and_then(|_| edge(x, y, w, h)).unwrap_or(if me.grip(x, y) { HTCAPTION } else { HTCLIENT });
                 return Some(Some(LRESULT(hit as isize)));
+            }
+            crate::COMMAND if w.0 == SETTINGS_CHANGED => {
+                read_settings(me);
+                return Some(Some(LRESULT(0)));
             }
             WM_NCLBUTTONDBLCLK if w.0 == HTCAPTION as usize => {
                 f.zoom();

@@ -1,5 +1,9 @@
 //! What Files knows about files: what is in a folder, its order, what is chosen and where one has been. No window here.
-use crate::{apps, dates, win::wide};
+use crate::{
+    apps, dates, own,
+    tags::{self, Tag, Tags},
+    win::wide,
+};
 use std::{
     cmp::Ordering,
     collections::{HashMap, HashSet, VecDeque},
@@ -46,6 +50,11 @@ impl Item {
         let dir = attr & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
         let kind = kinds.of(&rel, dir);
         Self { rel, title: None, dir, size: m.file_size(), date: m.last_write_time(), born: m.creation_time(), attr, kind }
+    }
+
+    pub fn at(path: &Path) -> io::Result<Self> {
+        let name = path.file_name().unwrap_or(path.as_os_str()).to_os_string();
+        Ok(Self::new(name, &fs::symlink_metadata(path)?, &mut Kinds::default()))
     }
 
     pub fn file_name(&self) -> &OsStr {
@@ -171,16 +180,21 @@ pub fn arrange(v: &mut Vec<Item>, s: Sort) {
 pub enum Place {
     Dir(PathBuf),
     Apps, // everything in the Start menu
+    Tag(Tag),
 }
 
 impl Place {
     pub fn dir(&self) -> Option<&Path> {
         if let Place::Dir(p) = self { Some(p) } else { None }
     }
+    pub fn base(&self) -> Option<&Path> {
+        if let Place::Tag(_) = self { Some(Path::new("")) } else { self.dir() }
+    }
     pub fn name(&self) -> String {
         match self {
             Place::Dir(p) => p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned()),
             Place::Apps => "Applications".into(),
+            Place::Tag(t) => t.name(),
         }
     }
     pub fn up(&self) -> Option<Place> {
@@ -245,6 +259,19 @@ pub fn gather(ask: &Ask, stop: &dyn Fn() -> bool, give: &mut dyn FnMut(Vec<Item>
             let kind: Arc<str> = "Application".into();
             let list = apps::Catalog::read().map(|c| c.list).unwrap_or_default();
             all.extend(list.into_iter().filter(|e| has(&e.name, &words)).map(|e| Item { rel: e.id.into(), title: Some(e.name.into()), kind: kind.clone(), ..Default::default() }));
+        }
+        Place::Tag(tag) => {
+            if tags::follow().unwrap_or(false) {
+                own::tell_settings();
+            }
+            match Tags::read() {
+                Ok(list) => {
+                    let there = list.with(*tag).filter_map(|p| Some((p, fs::symlink_metadata(p).ok()?)));
+                    let found = there.map(|(p, m)| Item::new(p.into(), &m, &mut kinds));
+                    all.extend(found.filter(|i| has(&i.name(), &words)));
+                }
+                Err(e) => trouble = Some(Trouble::of(&e)),
+            }
         }
         Place::Dir(root) => {
             let mut last = Instant::now();
@@ -846,6 +873,28 @@ pub mod tests {
         assert!(inside(p("C:\\Test\\a\\b"), p("c:\\test")) && !inside(p("C:\\test"), p("C:\\test")) && !inside(p("C:\\test2\\a"), p("C:\\test")));
         assert!(!inside(p("C:\\test\\..\\a"), p("C:\\test")));
         assert_eq!((Place::Dir("C:\\".into()).name(), Place::Dir("C:\\a\\b".into()).name(), Place::Dir("C:\\".into()).up()), ("C:\\".into(), "b".into(), None));
+    }
+
+    #[test]
+    fn a_tag_lists_what_has_it_wherever_it_is() {
+        crate::cfg::tests::with_folder("files::tests::a_tag_lists_what_has_it_wherever_it_is", || {
+            let d = Temp::new("tag-place");
+            let (a, b) = (d.file("one\\a10.txt"), d.file("two\\a2.txt"));
+            let (tag, other) = (Tag::all().next().unwrap(), Tag::all().last().unwrap());
+            tags::turn(&[a.clone(), b.clone()], tag).unwrap();
+            let list = |tag, find: &str| {
+                let mut all = vec![];
+                let ask = Ask { place: Place::Tag(tag), find: find.into(), hidden: false, sort: Sort::default(), quiet: false };
+                gather(&ask, &|| false, &mut |v, _, _| all = v);
+                all
+            };
+            let found = list(tag, "");
+            assert_eq!(found.iter().map(Item::name).collect::<Vec<_>>(), ["a2.txt", "a10.txt"]);
+            assert_eq!(Place::Tag(tag).base().unwrap().join(&found[0].rel), b);
+            assert_eq!((list(tag, "10").len(), list(other, "").len()), (1, 0));
+            fs::remove_file(&a).unwrap();
+            assert_eq!(list(tag, "").len(), 1);
+        });
     }
 
     #[test]

@@ -66,11 +66,14 @@ pub enum Sign {
     Apps,
     Drive,
     Cloud,
+    Corners,
     Bin,
     /// To the left, or to the right.
     Chevron(bool),
     Grid,
     Lines,
+    Columns,
+    Gallery,
     Sort,
 }
 
@@ -360,6 +363,13 @@ pub fn sign(rt: &ID2D1RenderTarget, s: Sign, r: D2D_RECT_F, size: f32, ink: &ID2
             unsafe { rt.DrawGeometry(&g, ink, 1.4 * p.k, &p.round) };
             p.line((1.9, 7.4), (14.1, 7.4), 1.2);
         }
+        Sign::Corners => {
+            for (x, y) in [(1.6, 2.6), (14.4, 2.6), (1.6, 13.4), (14.4, 13.4)] {
+                let (dx, dy) = (if x < 8.0 { 3.6 } else { -3.6 }, if y < 8.0 { 3.2 } else { -3.2 });
+                p.strip(&[(x + dx, y), (x, y), (x, y + dy)], 1.6)?;
+            }
+            p.ring(8.0, 8.0, 2.3, 1.5);
+        }
         Sign::Side => {
             unsafe { rt.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { radiusX: 2.8 * p.k, radiusY: 2.8 * p.k, ..p.pill(0.9, 2.3, 15.1, 13.7) }, ink, 1.4 * p.k, None) };
             p.line((6.2, 2.8), (6.2, 13.2), 1.3);
@@ -426,6 +436,17 @@ pub fn sign(rt: &ID2D1RenderTarget, s: Sign, r: D2D_RECT_F, size: f32, ink: &ID2
             for y in [3.4, 8.0, 12.6] {
                 p.dot(2.4, y, 1.0);
                 p.line((5.6, y), (14.4, y), 1.5);
+            }
+        }
+        Sign::Columns => {
+            p.frame(1.6, 2.6, 14.4, 13.4, 1.3);
+            p.line((5.9, 2.8), (5.9, 13.2), 1.2);
+            p.line((10.1, 2.8), (10.1, 13.2), 1.2);
+        }
+        Sign::Gallery => {
+            p.frame(1.6, 2.4, 14.4, 10.0, 1.3);
+            for x in [3.2, 8.0, 12.8] {
+                p.dot(x, 13.2, 1.1);
             }
         }
         Sign::Sort => {
@@ -530,8 +551,8 @@ mod tests {
         let all = [
             Sign::Wifi, Sign::WifiOff, Sign::Waves(1), Sign::Waves(2), Sign::Wired, Sign::Control, Sign::Search, Sign::Sound(0), Sign::Sound(1), Sign::Sound(2), Sign::Sound(3),
             Sign::Bluetooth, Sign::Halves, Sign::Gear, Sign::Dock, Sign::Sun(false), Sign::Sun(true), Sign::Bolt, Sign::Windows, Sign::Lock, Sign::Play, Sign::Pause, Sign::Skip(false), Sign::Skip(true), Sign::Note, Sign::Island, Sign::Timer, Sign::Pad, Sign::Cross, Sign::Again, Sign::Drop(false), Sign::Drop(true),
-            Sign::Loupe(false), Sign::Loupe(true), Sign::Turn, Sign::Folder, Sign::Side, Sign::Arrow(false), Sign::Arrow(true), Sign::Out, Sign::Picture,
-            Sign::Home, Sign::Page, Sign::Down, Sign::Film, Sign::Apps, Sign::Drive, Sign::Cloud, Sign::Bin, Sign::Chevron(false), Sign::Chevron(true), Sign::Grid, Sign::Lines, Sign::Sort,
+            Sign::Loupe(false), Sign::Loupe(true), Sign::Turn, Sign::Folder, Sign::Side, Sign::Corners, Sign::Arrow(false), Sign::Arrow(true), Sign::Out, Sign::Picture,
+            Sign::Home, Sign::Page, Sign::Down, Sign::Film, Sign::Apps, Sign::Drive, Sign::Cloud, Sign::Bin, Sign::Chevron(false), Sign::Chevron(true), Sign::Grid, Sign::Lines, Sign::Columns, Sign::Gallery, Sign::Sort,
         ];
         let (w, h) = (all.len() as i32 * 80, 430);
         let s = g

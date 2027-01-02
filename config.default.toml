@@ -1,6 +1,12 @@
 # Lumra settings. Save this file and the change shows up within a few seconds.
 
 [look]
+accent = "neutral"
+style = "liquid"
+bend = 1.0
+blur = 0.42
+shine = 1.0
+battery = false
 theme = "auto"          # auto (follow Windows), light or dark
 glass = 0.35            # 0 = clear glass, 1 = strongly tinted glass
 corner = 20             # corner roundness of the dock, menus and search box
@@ -33,6 +39,10 @@ banners = false         # true = new notifications slide in at the top right as 
 
 [dock]
 enabled = true
+apps = "taskbar"
+attention = true
+questions = true
+app_actions = true
 side = "bottom"         # the edge of the screen where the dock stands: bottom, left or right
 size = 40               # icon size
 magnify = 1.5           # icon growth under the mouse, 1 = off
@@ -44,9 +54,35 @@ autohide_delay = 100    # how long the mouse rests there first, in milliseconds
 background = true       # a grey dot under apps that go on running after their last window closed
 hide_windows_taskbar = true
 
+[desktop]
+menu = true
+
 [widgets]
 cards = ""              # the widgets on the desktop: name, size, column from the right, row. Edit Widgets... in the first menu of the bar changes them
 seconds = false         # second hand on the clock. It moves every second, so it costs a little more than all the others together
+
+[files]
+folders = "explorer"
+view = "last"
+start = "home"
+tabs = true
+path_bar = true
+preview = false
+hidden = false
+icon_size = 64
+sidebar_hide = ""
+tags_hide = ""
+tag_names = ""
+
+[shots]
+screen_hotkey = "alt+shift+3"
+area_hotkey = "alt+shift+4"
+window_hotkey = "alt+shift+5"
+folder = "pictures"
+format = "png"
+clipboard = true
+sound = true
+stays = 5
 
 [switcher]
 enabled = true          # Alt+Tab as on a Mac, one icon per app. false gives Windows' own Alt+Tab back
@@ -63,6 +99,25 @@ slow = ""               # programs that run slower meanwhile, such as "msedge.ex
 
 [overview]
 enabled = true          # Windows+Tab shows all open windows at once. false gives Windows' own view back
+
+[tiles]
+keys = "ctrl+win+alt"
+centre = "ctrl+win+alt+c"
+fill = "ctrl+win+alt+enter"
+back = "ctrl+win+alt+backspace"
+gap = 8
+
+[corners]
+top_left = ""
+top_right = ""
+bottom_left = ""
+bottom_right = ""
+
+[screens]
+bar = "all"
+dock = "all"
+windows = "all"
+dock_size = "same"
 
 [lock]
 wallpaper = true        # the lock screen shows the wallpaper, as on a Mac. false leaves the lock screen alone

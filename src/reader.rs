@@ -226,7 +226,7 @@ fn work(file: &mut Option<File>, task: Task, s: &Shared) -> Option<Answer> {
     })
 }
 
-fn wic() -> Result<IWICImagingFactory> {
+pub fn wic() -> Result<IWICImagingFactory> {
     unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }
 }
 
@@ -435,6 +435,16 @@ fn beside(p: &Path) -> Vec<PathBuf> {
     let mut v: Vec<(Vec<u16>, PathBuf)> = all.map(|e| e.path()).filter(|p| is(p)).map(|p| (p.file_name().map(|n| wide(&n.to_string_lossy())).unwrap_or(vec![0]), p)).collect();
     v.sort_by(|a, b| unsafe { StrCmpLogicalW(PCWSTR(a.0.as_ptr()), PCWSTR(b.0.as_ptr())) }.cmp(&0));
     v.into_iter().map(|v| v.1).collect()
+}
+
+pub fn cover(p: &Path, most: u32) -> Option<(u32, u32, Vec<u32>)> {
+    let s = Shared::default();
+    let (file, about) = open(p, &s).ok()?;
+    let (w, h) = *about.sizes.first()?;
+    let k = most as f64 / w.max(h);
+    let size = ((w * k).round().max(1.0) as u32, (h * k).round().max(1.0) as u32);
+    let drawn = file.read(&Wish::all(0, size, false), &s).ok()?;
+    pixels(&drawn, |px, _| (size.0, size.1, px.to_vec())).ok()
 }
 
 /// The pixels of a picture. `f` gets them line by line without space between.

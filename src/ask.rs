@@ -69,7 +69,7 @@ impl Ask {
     pub fn new(c: &Compose) -> Result<Rc<Self>> {
         let m = Rc::new(Self {
             hwnd: create(w!("lumra question"), true)?,
-            glass: Glass::new(c)?,
+            glass: Glass::new(c).and_then(|g| g.liquid(crate::glass::Kind::Text))?,
             surf: Default::default(),
             what: Default::default(),
             pos: Default::default(),
@@ -155,12 +155,12 @@ impl Ask {
             panel_edge(rt, w, full, self.radius(), a.light())?;
             // Windows only sends the mouse to pixels that are not fully clear.
             rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(0.0, 0.0, w, full), radiusX: self.radius(), radiusY: self.radius() }, &brush(rt, rgba(0.5, 0.5, 0.5, 0.012))?);
-            let (ink, soft, white) = (brush(rt, a.ink(1.0))?, brush(rt, a.ink(0.72))?, brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?);
-            let accent = rgba(0.04, 0.48, 1.0, 1.0);
+            let hue = crate::hue::now(a.light());
+            let (ink, soft, on, accent) = (brush(rt, a.ink(1.0))?, brush(rt, a.ink(0.72))?, brush(rt, hue.accent_ink)?, hue.accent);
 
             let tile = big(rect(PAD, PAD, PAD + ICON, PAD + ICON));
             rt.FillRoundedRectangle(&round(tile, 12.0), &brush(rt, accent)?);
-            text(rt, &a.gfx.icon_font(23.0 * s)?, q.glyph, tile, &white, Align::Center);
+            text(rt, &a.gfx.icon_font(23.0 * s)?, q.glyph, tile, &on, Align::Center);
 
             let (head, body) = (a.gfx.font(14.5 * s, 600)?, a.gfx.font(12.5 * s, 400)?);
             let (t, x, _) = heights(line_count(&a.gfx, &head, &q.title, (W - 2.0 * PAD) * s), 1);
@@ -184,9 +184,9 @@ impl Ask {
                 if self.focus.get() == Some(n) {
                     let o = 2.5 * s;
                     let ring = rect(r.left - o, r.top - o, r.right + o, r.bottom + o);
-                    rt.DrawRoundedRectangle(&round(ring, k + 2.5), &brush(rt, rgba(0.04, 0.48, 1.0, 0.6))?, 2.0 * s, None);
+                    rt.DrawRoundedRectangle(&round(ring, k + 2.5), &brush(rt, crate::hue::faded(accent, 0.6))?, 2.0 * s, None);
                 }
-                text(rt, &f, label, r, if n == YES { &white } else { &ink }, Align::Center);
+                text(rt, &f, label, r, if n == YES { &on } else { &ink }, Align::Center);
             }
             Ok(())
         })?;

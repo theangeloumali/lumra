@@ -1,6 +1,6 @@
 //! Is a full-screen app in front? Windows tells the menu bar, but it also counts a frame that covers the screen and lets
 //! the mouse through, like the one Snipping Tool lays over everything while it records. Such a frame hides nothing.
-use crate::app::app;
+use crate::screens;
 use std::cell::Cell;
 use windows::{
     Win32::{
@@ -28,7 +28,7 @@ struct Seen {
 }
 
 /// Windows says there is a full-screen app. False when that is only a frame with ordinary windows behind it.
-fn real(front_to_back: &[Seen]) -> bool {
+fn real(front_to_back: &[Seen], only_screen: bool) -> bool {
     let mut frame = false;
     for w in front_to_back {
         match w {
@@ -38,7 +38,7 @@ fn real(front_to_back: &[Seen]) -> bool {
             _ => break, // an ordinary window or the desktop
         }
     }
-    !frame
+    only_screen && !frame
 }
 
 fn look(h: HWND) -> Option<Seen> {
@@ -49,7 +49,11 @@ fn look(h: HWND) -> Option<Seen> {
             return None;
         }
         let ex = WINDOW_EX_STYLE(GetWindowLongPtrW(h, GWL_EXSTYLE) as u32);
-        let fills = r.left <= 0 && r.top <= 0 && r.right >= app().sw && r.bottom >= app().sh && !desktop(h);
+        let s = screens::here();
+        if r.right <= s.left || r.left >= s.right || r.bottom <= s.top || r.top >= s.bottom {
+            return None;
+        }
+        let fills = r.left <= s.left && r.top <= s.top && r.right >= s.right && r.bottom >= s.bottom && !desktop(h);
         if !fills && GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid()) {
             return None; // a dialog or tooltip says nothing about the window it belongs to
         }
@@ -59,7 +63,7 @@ fn look(h: HWND) -> Option<Seen> {
     }
 }
 
-fn desktop(h: HWND) -> bool {
+pub fn desktop(h: HWND) -> bool {
     let mut b = [0u16; 16];
     let n = unsafe { GetClassNameW(h, &mut b) } as usize;
     matches!(String::from_utf16_lossy(&b[..n]).as_str(), "Progman" | "WorkerW")
@@ -119,7 +123,7 @@ pub fn said(on: bool) {
 /// Looks again, because Windows stays silent when a video goes full screen while the frame is there.
 pub fn check() {
     SAID.set(still(SAID.get(), ASKED.get(), ask));
-    let on = SAID.get() && real(&windows());
+    let on = SAID.get() && real(&windows(), screens::list().len() < 2);
     if IS.replace(on) != on {
         crate::fullscreen(on);
     }
@@ -136,18 +140,18 @@ mod tests {
 
     #[test]
     fn a_recording_frame_is_not_a_full_screen_app() {
-        assert!(!real(&[TOOLBAR, FRAME, APP]), "recording the desktop");
-        assert!(!real(&[TOOLBAR, FRAME, APP, GAME]), "the full-screen app is behind another window");
-        assert!(!real(&[TOOLBAR, FRAME]), "nothing open at all");
-        assert!(real(&[TOOLBAR, FRAME, GAME, APP]), "recording a game");
-        assert!(real(&[FRAME, TOOLBAR, Seen { above: true, ..GAME }]), "recording a game that is always on top");
+        assert!(!real(&[TOOLBAR, FRAME, APP], true), "recording the desktop");
+        assert!(!real(&[TOOLBAR, FRAME, APP, GAME], true), "the full-screen app is behind another window");
+        assert!(!real(&[TOOLBAR, FRAME], true), "nothing open at all");
+        assert!(real(&[TOOLBAR, FRAME, GAME, APP], true), "recording a game");
+        assert!(real(&[FRAME, TOOLBAR, Seen { above: true, ..GAME }], true), "recording a game that is always on top");
     }
 
     #[test]
     fn mission_control_is_not_a_full_screen_app() {
         let ours = Seen { ours: true, ..GAME };
-        assert!(!real(&[Seen { ours: true, ..TOOLBAR }, ours, ours, APP]));
-        assert!(real(&[ours, ours, GAME]), "over a game");
+        assert!(!real(&[Seen { ours: true, ..TOOLBAR }, ours, ours, APP], true));
+        assert!(real(&[ours, ours, GAME], true), "over a game");
     }
 
     #[test]
@@ -159,9 +163,17 @@ mod tests {
     }
 
     #[test]
+    fn a_full_screen_app_only_counts_on_its_own_screen() {
+        assert!(!real(&[APP, APP], false), "it is on the other screen");
+        assert!(!real(&[], false), "nothing is on this one");
+        assert!(real(&[TOOLBAR, GAME, APP], false), "it is on this one");
+        assert!(!real(&[APP, GAME], false), "something lies over it here");
+    }
+
+    #[test]
     fn without_a_frame_windows_is_right() {
-        assert!(real(&[GAME, APP]));
-        assert!(real(&[APP, APP]), "a game that Windows knows and we do not");
-        assert!(real(&[Seen { through: true, ..TOOLBAR }, APP]), "a small overlay is no frame");
+        assert!(real(&[GAME, APP], true));
+        assert!(real(&[APP, APP], true), "a game that Windows knows and we do not");
+        assert!(real(&[Seen { through: true, ..TOOLBAR }, APP], true), "a small overlay is no frame");
     }
 }

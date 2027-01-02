@@ -1,14 +1,15 @@
 //! The search window: a dark glass pill that grows into a result list, or a grid of all apps.
 use crate::{
     app::{App, app},
-    apps, clips, dates,
+    apps,
+    cfg::Cfg,
+    clips, dates,
     disk::{self, Job},
     find,
     gfx::*,
     glass::Glass,
     icons::{self, Icons},
     signs::{Sign, sign},
-    sys,
     win::*,
 };
 use std::{
@@ -51,6 +52,10 @@ struct Hit {
     act: Do,
 }
 
+fn web_address(c: &Cfg) -> String {
+    Some(c.s("search.web_address", "")).filter(|a| crate::sets::is_web(a)).unwrap_or_else(|| "https://www.google.com/search?q=".into())
+}
+
 pub struct Search {
     pub hwnd: HWND,
     glass: Glass,
@@ -77,7 +82,7 @@ impl Search {
         let hwnd = create(w!("lumra search"), true)?;
         let s = Rc::new(Self {
             hwnd,
-            glass: Glass::new(c)?,
+            glass: Glass::new(c).and_then(|g| g.liquid(crate::glass::Kind::Text))?,
             surf: Default::default(),
             icons: Icons::new(hwnd),
             typed: Default::default(),
@@ -125,7 +130,7 @@ impl Search {
         if grid {
             a.tint(&self.glass)?;
         } else {
-            self.glass.set_tint(if sys::transparency() { 26 } else { 250 }, 24, 24, 27)?; // the black on top does the rest
+            self.glass.set_tint(if a.sheer() { 26 } else { 250 }, 24, 24, 27)?; // the black on top does the rest
         }
         self.open.set(true);
         if !grid && a.cfg().b("search.files", true) {
@@ -233,7 +238,7 @@ impl Search {
             let room = 10 - hits.len();
             hits.extend(self.files.borrow().iter().take(room).cloned());
             if c.b("search.web", true) {
-                let url = c.s("search.web_address", "https://www.google.com/search?q=") + &find::encode(q.trim());
+                let url = web_address(&c) + &find::encode(q.trim());
                 let ask = find::is_question(&q);
                 let title = format!("{} \"{}\"", if ask { "Ask the web" } else { "Search the web for" }, q.trim());
                 let web = Hit { title, detail: String::new(), icon: String::new(), glyph: "\u{E774}", act: Do::Open(url) };
@@ -331,7 +336,7 @@ impl Search {
             // A bar beside or at the place where the next letter goes, `o` further out than the caret.
             let caret = |o: f32, wide: f32, c| Ok::<_, Error>(rt.FillRectangle(&rect(cx + o * s, bar / 2.0 - 14.0 * s, cx + (o + wide) * s, bar / 2.0 + 14.0 * s), &brush(rt, c)?));
             if grid {
-                caret(0.0, 2.0, rgba(0.04, 0.48, 1.0, 1.0))?;
+                caret(0.0, 2.0, crate::hue::now(a.light()).accent)?;
                 rt.FillRectangle(&rect(16.0 * s, bar - 1.0, w - 16.0 * s, bar), &tone(0.12)?);
             } else {
                 // white, with a warm and a cold glow beside it
@@ -672,11 +677,18 @@ pub fn hotkey(s: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
             "shift" => mods |= MOD_SHIFT,
             "win" => mods |= MOD_WIN,
             "space" => key = Some(VK_SPACE.0 as u32),
+            "printscreen" => key = Some(VK_SNAPSHOT.0 as u32),
+            "enter" => key = Some(VK_RETURN.0 as u32),
+            "backspace" => key = Some(VK_BACK.0 as u32),
+            "left" => key = Some(VK_LEFT.0 as u32),
+            "right" => key = Some(VK_RIGHT.0 as u32),
+            "up" => key = Some(VK_UP.0 as u32),
+            "down" => key = Some(VK_DOWN.0 as u32),
             p if p.len() == 1 && p.as_bytes()[0].is_ascii_alphanumeric() => key = Some(p.to_uppercase().as_bytes()[0] as u32),
             p => key = Some(p.strip_prefix('f')?.parse::<u32>().ok().filter(|n| (1..=12).contains(n))? + 0x6F),
         }
     }
-    key.filter(|_| mods != MOD_NOREPEAT).map(|k| (mods, k))
+    key.filter(|k| mods != MOD_NOREPEAT || *k == VK_SNAPSHOT.0 as u32).map(|k| (mods, k))
 }
 
 #[cfg(test)]
@@ -688,7 +700,9 @@ mod tests {
         assert_eq!(hotkey("alt+space"), Some((MOD_NOREPEAT | MOD_ALT, 0x20)));
         assert_eq!(hotkey("Ctrl + Shift + K"), Some((MOD_NOREPEAT | MOD_CONTROL | MOD_SHIFT, 0x4B)));
         assert_eq!(hotkey("win+f5"), Some((MOD_NOREPEAT | MOD_WIN, 0x74)));
-        for bad in ["", "space", "alt", "alt+banana", "f13"] {
+        assert_eq!(hotkey("printscreen"), Some((MOD_NOREPEAT, 0x2C)));
+        assert_eq!(hotkey("ctrl+win+alt+left"), Some((MOD_NOREPEAT | MOD_CONTROL | MOD_WIN | MOD_ALT, 0x25)));
+        for bad in ["", "space", "alt", "alt+banana", "f13", "left", "enter"] {
             assert_eq!(hotkey(bad), None, "{bad}");
         }
     }
