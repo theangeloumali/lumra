@@ -40,6 +40,10 @@ The scripts in `tools` test the running program. Quit Lumra before you run them.
 
 The scripts that need a virtual machine use the one of the [sign-in page](../signin/README.md#testing), with the folders and names it had on the PC where this was written.
 
+## Staying in sync with the original project
+
+`tools/sync.ps1` shows what the [original project](https://github.com/nylla8444/lumra) has that this one does not, tries the merge without changing a file, and names the files that both sides changed. With `-Merge` it brings everything in on a new branch `sync/original-...`. When both sides changed the same lines, it stops there and tells how to go on or give up. It never pushes and never touches another branch. `test-sync` tries all of that on two small projects in the temp folder.
+
 ## Measuring
 
 - `cargo test --release how_fast -- --ignored --nocapture` times Lumra's file search on your drives.
