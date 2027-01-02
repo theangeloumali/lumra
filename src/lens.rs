@@ -327,7 +327,7 @@ impl Brush {
             self.device.CreateTexture2D(&desc, None, Some(&mut image))?;
             let image: ID3D11Texture2D = image.ok_or_else(|| Error::from(E_FAIL))?;
             self.device.CreateShaderResourceView(&image, None, Some(&mut view))?;
-            Ok(Picture { image, view: view.ok_or_else(|| Error::from(E_FAIL))? })
+            Ok(Picture { size: (w as i32, h as i32), image, view: view.ok_or_else(|| Error::from(E_FAIL))? })
         }
     }
 
@@ -383,12 +383,14 @@ impl Brush {
 }
 
 struct Picture {
+    size: (i32, i32),
     image: ID3D11Texture2D,
     view: ID3D11ShaderResourceView,
 }
 
 thread_local! {
     static SEEN: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static FINDERS: RefCell<HashMap<(i32, i32), Finder>> = RefCell::new(HashMap::new());
 }
 
 unsafe extern "system" fn taken(_: HWND, from: *mut core::ffi::c_void, head: MAGIMAGEHEADER, _: *mut core::ffi::c_void, _: MAGIMAGEHEADER, _: RECT, _: RECT, _: HRGN) -> BOOL {
@@ -409,7 +411,6 @@ unsafe extern "system" fn taken(_: HWND, from: *mut core::ffi::c_void, head: MAG
 struct Finder {
     host: HWND,
     glass: HWND,
-    size: (i32, i32),
     hidden: Vec<isize>,
 }
 
@@ -423,12 +424,26 @@ impl Finder {
     fn new(size: (i32, i32)) -> Result<Self> {
         unsafe {
             let host = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Static"), w!("lumra lens"), WS_POPUP, 0, 0, 0, 0, None, None, None, None)?;
-            let mut f = Self { host, glass: HWND::default(), size, hidden: Vec::new() };
+            let mut f = Self { host, glass: HWND::default(), hidden: Vec::new() };
             SetLayeredWindowAttributes(host, COLORREF(0), 255, LWA_ALPHA)?;
             f.glass = CreateWindowExW(WINDOW_EX_STYLE(0), WC_MAGNIFIERW, w!(""), WS_CHILD | WS_VISIBLE, 0, 0, size.0, size.1, Some(host), None, None, None)?;
             MagSetImageScalingCallback(f.glass, Some(taken)).ok()?;
             Ok(f)
         }
+    }
+
+    fn look(size: (i32, i32), r: RECT, above: Vec<isize>) -> Result<()> {
+        FINDERS.with_borrow_mut(|all| {
+            let finder = match all.entry(size) {
+                Entry::Occupied(e) => e.into_mut(),
+                Entry::Vacant(e) => e.insert(Finder::new(size)?),
+            };
+            if !finder.take(r, above) {
+                all.remove(&size);
+                return Err(E_FAIL.into());
+            }
+            Ok(())
+        })
     }
 
     fn take(&mut self, r: RECT, above: Vec<isize>) -> bool {
@@ -466,7 +481,6 @@ struct Work {
     chain: IDXGISwapChain1,
     target: ID3D11RenderTargetView,
     size: (i32, i32),
-    finder: Option<Finder>,
     shot: RECT,
     data: Vec<u8>,
     picture: Option<Picture>,
@@ -503,20 +517,17 @@ impl Work {
         brush.SetHorizontalAlignmentRatio(0.0)?;
         brush.SetVerticalAlignmentRatio(0.0)?;
         s.sprite.SetBrush(&brush)?;
-        Ok(Self { chain, target, size: (w, h), finder: None, shot: RECT::default(), data: Vec::new(), picture: None, stale: true, due: Instant::now(), pace: QUICK, drawn: 0, look: None, dressed: None })
+        Ok(Self { chain, target, size: (w, h), shot: RECT::default(), data: Vec::new(), picture: None, stale: true, due: Instant::now(), pace: QUICK, drawn: 0, look: None, dressed: None })
     }
 
     fn look_behind(&mut self, b: &Brush, hwnd: HWND, r: RECT) -> Result<bool> {
         let size = (r.right - r.left, r.bottom - r.top);
-        if self.finder.as_ref().is_none_or(|f| f.size != size) {
-            self.finder = Some(Finder::new(size)?);
+        if self.picture.as_ref().is_none_or(|p| p.size != size) {
             self.picture = Some(b.picture(size.0 as u32, size.1 as u32)?);
             self.data.clear();
         }
-        let (Some(f), Some(p)) = (&mut self.finder, &self.picture) else { return Err(E_FAIL.into()) };
-        if !f.take(r, above(hwnd, &r)) {
-            return Err(E_FAIL.into());
-        }
+        let Some(p) = &self.picture else { return Err(E_FAIL.into()) };
+        Finder::look(size, r, above(hwnd, &r))?;
         self.stale = false;
         let changed = SEEN.with_borrow_mut(|v| {
             let other = *v != self.data;
