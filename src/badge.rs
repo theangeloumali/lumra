@@ -1,6 +1,6 @@
 //! Counts the notifications that wait for each app, for the badges on the dock: those that came since the app was in front
 //! the last time. Only the names of apps and times are kept, never what a notification says.
-use crate::{app::app, cfg, lock, notes, screens, win};
+use crate::{app::app, cfg, lock, notes, screens};
 use std::{cell::RefCell, collections::HashMap, fs, path::PathBuf};
 use windows::Win32::{
     Foundation::{HWND, LPARAM},
@@ -138,11 +138,11 @@ fn show() {
 
 pub fn tell() {
     let text = BOOK.with_borrow(|b| b.as_ref().map_or(String::new(), Book::tell));
-    screens::others().into_iter().for_each(|h| win::send_text(h, &text));
+    screens::others().into_iter().for_each(|h| screens::send_text(h, &text));
 }
 
 pub fn told(l: LPARAM) {
-    BOOK.set(Some(Book::told(&unsafe { win::sent_text(l) })));
+    BOOK.set(Some(Book::told(&unsafe { screens::sent_text(l) })));
     show();
 }
 

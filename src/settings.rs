@@ -11,7 +11,7 @@ use crate::{
     icons, leave, lock,
     menu::{At, Item},
     own::{self, CORNER, Frame, Inside, SETTINGS, WELCOME},
-    sets,
+    screens, sets,
     side::SIDES,
     signs::{Sign, sign},
     update::{self, State},
@@ -573,13 +573,13 @@ pub fn open_file() {
 fn tell(what: &str) {
     unsafe {
         let Ok(h) = FindWindowW(w!("LumraWindow"), crate::MAIN) else { return };
-        send_text(h, what);
+        screens::send_text(h, what);
     }
 }
 
 /// The desktop's side of `tell`.
 pub fn heard(l: LPARAM) {
-    let (text, a) = (unsafe { sent_text(l) }, app());
+    let (text, a) = (unsafe { screens::sent_text(l) }, app());
     let Some((key, v)) = text.split_once('=') else {
         a.trying.set(false);
         crate::apply_settings();

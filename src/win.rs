@@ -2,7 +2,7 @@
 use crate::gfx::register;
 use std::rc::Rc;
 use windows::{
-    Win32::{Foundation::*, System::DataExchange::COPYDATASTRUCT, UI::WindowsAndMessaging::*},
+    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
     core::*,
 };
 
@@ -112,19 +112,6 @@ pub fn destroy(h: HWND) {
 
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
-}
-
-pub fn send_text(to: HWND, text: &str) {
-    let d = COPYDATASTRUCT { dwData: 0, cbData: text.len() as u32, lpData: text.as_ptr() as *mut _ };
-    let _ = unsafe { SendMessageTimeoutW(to, WM_COPYDATA, WPARAM(0), LPARAM(&d as *const _ as isize), SMTO_ABORTIFHUNG, 300, None) };
-}
-
-pub unsafe fn sent_text(l: LPARAM) -> String {
-    let d = unsafe { &*(l.0 as *const COPYDATASTRUCT) };
-    if d.cbData == 0 || d.lpData.is_null() {
-        return String::new();
-    }
-    String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(d.lpData as *const u8, d.cbData as usize) }).into()
 }
 
 pub fn lo(l: LPARAM) -> i32 {
