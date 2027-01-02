@@ -24,10 +24,10 @@ try {
     foreach ($i in 1..$Times) {
         $k = $i % 2; $f = New-Object Windows.Forms.Form
         $f.FormBorderStyle = 'None'; $f.StartPosition = 'Manual'; $f.ShowInTaskbar = $false; $f.AutoScaleMode = 'None'; $f.BackColor = $colours[$k]
-        $f.SetBounds($mid - (Scaled 448), $high - (Scaled 160), (Scaled 896), (Scaled 157)); $f.Show()
+        $f.SetBounds((Scaled 8), ($high - (Scaled 160)), ($wide - (Scaled 16)), (Scaled 157)); $f.Show()
         foreach ($top in -1, -2) { [void][GD.W]::SetWindowPos($f.Handle, [IntPtr]$top, 0, 0, 0, 0, 0x13) }
         Wait-Ms 600
-        $s = Dot ($mid - (Scaled 432)) ($high - (Scaled 152))
+        $s = Dot (Scaled 40) ($high - (Scaled 40))
         if ([Math]::Abs($s.R - $colours[$k].R) + [Math]::Abs($s.B - $colours[$k].B) -gt 6) { $hidden++ }
         else { $c = Dot $spot $glass; $seen[$k] += , @($c.R, $c.G, $c.B) }
         if ($i -lt $Times) { $f.Close(); $f.Dispose(); Wait-Ms 120 } else { $last = $f }
