@@ -447,7 +447,9 @@ impl Finder {
     fn fit(&mut self, size: (i32, i32)) -> Result<()> {
         if self.size != size {
             unsafe {
-                let _ = MagSetImageScalingCallback(self.glass, None);
+                if self.size != (0, 0) {
+                    MagSetImageScalingCallback(self.glass, None).ok()?;
+                }
                 SetWindowPos(self.glass, None, 0, 0, size.0, size.1, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)?;
                 MagSetImageScalingCallback(self.glass, Some(taken)).ok()?;
             }
