@@ -1042,6 +1042,7 @@ impl Dock {
         let (w, h) = picture(side, &z, ends[ends.len() - 1] - ends[ends.len() - 2], self.sized(0).height(), name, room, a.scale);
         if self.surf.borrow().as_ref().is_none_or(|s| s.w != w || s.h != h) {
             *self.surf.borrow_mut() = Some(Surface::new(&a.gfx, self.hwnd, w, h)?);
+            self.drawn.take();
         }
         Ok(())
     }
@@ -2394,7 +2395,8 @@ mod tests {
                 let name = (k != 7).then(|| {
                     let i = hit(m, &boxes, 9, 3, z.space).unwrap_or(3);
                     let t = art.label(&g, ["Files", "Browser", "A longer name"][i % 3], 200.0).unwrap();
-                    let (l, t, w, h) = (v.label(boxes[i], (t.width(), t.height()), s).0, v.label(boxes[i], (t.width(), t.height()), s).1, t.width(), t.height());
+                    let (w, h) = (t.width(), t.height());
+                    let (l, t) = v.label(boxes[i], (w, h), s);
                     (i, D2D_RECT_F { left: l, top: t, right: l + w, bottom: t + h })
                 });
                 Drawn { corner, base: v.base, ends, icons, name }
