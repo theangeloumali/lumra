@@ -26,6 +26,21 @@ pub struct Question {
     pub text: String,
     pub yes: String,
     pub act: Rc<dyn Fn()>,
+    /// It cannot be taken back: red, and Enter says no until the other button is chosen.
+    pub careful: bool,
+}
+
+/// Asks on the screen of this program: the desktop, or one of our windows.
+pub fn show(q: Question) -> Result<()> {
+    let a = app();
+    let w = match a.ask.get() {
+        Some(w) => w,
+        None => {
+            let w = Ask::new(&a.compose)?;
+            a.ask.get_or_init(|| w)
+        }
+    };
+    w.show(q)
 }
 
 const NO: usize = 0;
@@ -90,8 +105,9 @@ impl Ask {
         let (_, _, h) = heights(lines(&a.gfx.font(14.5 * s, 600)?, &q.title), lines(&a.gfx.font(12.5 * s, 400)?, &q.text));
         let (w, h) = ((W * s).ceil() as i32, (h * s).ceil() as i32);
         let (x, y) = ((a.sw - w) / 2, ((a.sh - h) as f32 * 0.4) as i32);
+        let first = q.careful.then_some(NO);
         *self.what.borrow_mut() = Some(q);
-        (self.hover.set(None), self.pressed.set(None), self.focus.set(None));
+        (self.hover.set(None), self.pressed.set(None), self.focus.set(first));
         self.pos.set((x, y));
         *self.surf.borrow_mut() = Some(Surface::new(&a.gfx, self.hwnd, w, h)?);
         a.tint(&self.glass)?;
@@ -156,7 +172,8 @@ impl Ask {
             // Windows only sends the mouse to pixels that are not fully clear.
             rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(0.0, 0.0, w, full), radiusX: self.radius(), radiusY: self.radius() }, &brush(rt, rgba(0.5, 0.5, 0.5, 0.012))?);
             let hue = crate::hue::now(a.light());
-            let (ink, soft, on, accent) = (brush(rt, a.ink(1.0))?, brush(rt, a.ink(0.72))?, brush(rt, hue.accent_ink)?, hue.accent);
+            let (accent, on) = if q.careful { (rgba(0.90, 0.22, 0.20, 1.0), rgba(1.0, 1.0, 1.0, 1.0)) } else { (hue.accent, hue.accent_ink) };
+            let (ink, soft, on) = (brush(rt, a.ink(1.0))?, brush(rt, a.ink(0.72))?, brush(rt, on)?);
 
             let tile = big(rect(PAD, PAD, PAD + ICON, PAD + ICON));
             rt.FillRoundedRectangle(&round(tile, 12.0), &brush(rt, accent)?);

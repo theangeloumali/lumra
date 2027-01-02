@@ -4,5 +4,10 @@ mod version;
 
 fn main() {
     println!("cargo:rerun-if-changed=tools/version.rs");
+    // Only the small program that looks for updates needs these two, so the desktop does not load them.
+    for dll in ["winhttp.dll", "bcrypt.dll"] {
+        println!("cargo:rustc-link-arg=/DELAYLOAD:{dll}");
+    }
+    println!("cargo:rustc-link-arg=delayimp.lib");
     version::put("bins", "lumra.exe", "Lumra", Some("assets/lumra.ico"));
 }

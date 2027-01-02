@@ -22,6 +22,10 @@ if ($first) {
 Stop-Shell
 Copy-Item $new $Exe -Force
 foreach ($f in 'folds-dark.png', 'folds-light.png', 'Inter.ttf', 'Inter-LICENSE.txt') { Copy-Item "$PSScriptRoot\assets\$f" $Home2 -Force }
+# Desktop Settings > Lumra uninstalls with this copy, so nobody has to keep the download.
+New-Item -ItemType Directory -Force "$Home2\uninstall\tools" | Out-Null
+Copy-Item "$PSScriptRoot\uninstall.ps1" "$Home2\uninstall" -Force
+foreach ($f in 'common.ps1', 'start-menu.ps1') { Copy-Item "$PSScriptRoot\tools\$f" "$Home2\uninstall\tools" -Force }   # uninstall.ps1 needs them
 Set-ItemProperty $RunKey 'Lumra' "`"$Exe`""
 [void](& "$PSScriptRoot\tools\start-menu.ps1")
 if (-not $KeepSuggestions) { Set-Off $Quiet }

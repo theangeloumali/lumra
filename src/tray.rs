@@ -475,7 +475,8 @@ fn alive(i: &Icon) -> bool {
     process(i.window()) == i.pid
 }
 
-fn exe(pid: u32) -> Option<String> {
+/// The path of a program, in lower case.
+pub fn exe(pid: u32) -> Option<String> {
     unsafe {
         let p = Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?);
         let (mut b, mut n) = ([0u16; 1024], 1024);

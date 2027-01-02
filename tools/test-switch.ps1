@@ -162,7 +162,7 @@ try {
     [void][T.W]::PostMessage($three, 0x8002, [IntPtr]0, [IntPtr]0); [void](Wait-For { Bar-On-Top } 4500); $config | Set-Content "$dir\config.toml"; Start-Sleep -Milliseconds 2600
     $alone = $config.Replace('enabled = true          # Alt+Tab', 'enabled = false         # Alt+Tab'); $alone | Set-Content "$dir\config.toml"; Start-Sleep -Milliseconds 2600
     Check 'the hook stays for the Windows key when only Alt+Tab is off' ((State).hook -eq 'on')
-    ($alone -replace '(\[overview\]\r?\n)enabled = true', '$1enabled = false').Replace('windows_key = "apps"', 'windows_key = "start"') | Set-Content "$dir\config.toml"; $off = Hook-Is 'off'
+    ($config -replace '(?m)^enabled = true( +# (Alt|Windows)\+Tab)', 'enabled = false$1' -replace '(?m)^windows_key = "\w+"', 'windows_key = "start"') | Set-Content "$dir\config.toml"; $off = Hook-Is 'off'
     $config | Set-Content "$dir\config.toml"; Check 'without all three there is no hook, and it comes back' ($off -and (Hook-Is 'on'))
     Bring $twoB; Bring $three; Tap; Check 'and switches afterwards' (In-Front $twoB)
     Check 'still no Tab and no menu in any window' (-not $script:stray) $script:stray

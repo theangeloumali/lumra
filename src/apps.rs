@@ -87,9 +87,6 @@ impl Catalog {
         for (i, e) in self.list.iter().enumerate() {
             self.by_id.entry(e.id.to_lowercase()).or_insert(i);
         }
-        if let Some(&i) = self.by_id.get(&EXPLORER.to_lowercase()) {
-            self.by_exe.insert(explorer(), i);
-        }
         for with_arguments in [false, true] {
             for (i, e) in self.list.iter().enumerate() {
                 if e.target.ends_with(".exe") && own::by_id(&e.id).is_none() && self.with_arguments.contains(&e.id.to_lowercase()) == with_arguments {
@@ -104,12 +101,21 @@ impl Catalog {
     }
 
     pub fn pinned_as(&self, ids: [Option<String>; 2], target: Option<String>, name: Option<String>) -> Option<String> {
-        let by_exe = || target.as_ref().and_then(|t| self.by_exe.get(&t.to_lowercase())).map(|&i| &self.list[i]);
+        let by_exe = || target.as_ref().and_then(|t| self.of_exe(t));
         let by_name = || name.and_then(|n| self.list.iter().find(|e| e.name.eq_ignore_ascii_case(&n)));
         let listed = ids.iter().flatten().find_map(|i| self.by_id(i)).or_else(by_name).or_else(by_exe).map(|e| e.id.clone());
         let store_app = || ids.iter().flatten().find(|i| i.contains('!')).cloned();
         let program = || target.clone().filter(|t| t.to_lowercase().ends_with(".exe"));
         listed.or_else(store_app).or_else(program)
+    }
+
+    /// Folders in the Start menu, such as that of the Windows SDK, are opened by File Explorer too. They do not give it their name.
+    fn of_exe(&self, exe: &str) -> Option<&Entry> {
+        let exe = exe.to_lowercase();
+        if exe.ends_with("\\explorer.exe") {
+            return self.by_id(EXPLORER);
+        }
+        self.by_exe.get(&exe).map(|&i| &self.list[i])
     }
 
     /// Finds the app a window belongs to. Apps that are not in the Start menu are named after their file.
@@ -125,8 +131,8 @@ impl Catalog {
         if me().is_some_and(|m| m == exe.to_lowercase()) {
             return self.by_id(own::of(h)?.id).cloned(); // only these windows of ours count as apps
         }
-        if let Some(&i) = self.by_exe.get(&exe.to_lowercase()) {
-            return Some(self.list[i].clone());
+        if let Some(e) = self.of_exe(&exe) {
+            return Some(e.clone());
         }
         Some(Entry { name: program_name(&exe), id: exe.clone(), target: exe.to_lowercase() })
     }
@@ -147,10 +153,6 @@ fn is_question(h: HWND) -> bool {
     let mut b = [0u16; 64];
     let n = unsafe { GetClassNameW(h, &mut b) } as usize;
     is_question_class(&String::from_utf16_lossy(&b[..n]))
-}
-
-fn explorer() -> String {
-    format!("{}\\explorer.exe", std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into())).to_lowercase()
 }
 
 /// The path of this program, in lower case.
@@ -227,6 +229,46 @@ pub fn activate(h: HWND) {
         return;
     }
     activate_now(h)
+}
+
+/// Brings all these windows of an app to the front, as they lie on each other now. Minimised ones stay in the dock,
+/// unless there is nothing else. Returns those that come, for `gather`.
+pub fn activate_all(wins: &[HWND]) -> Vec<HWND> {
+    let up = upper(&windows(), wins, |h| unsafe { IsIconic(h) }.as_bool());
+    if let Some(&first) = up.first().or(wins.first()) {
+        activate(first);
+    }
+    up
+}
+
+/// Puts the other windows right below the first one, once that is in front: Windows takes a moment for it. Returns
+/// whether there is nothing left to do. To be asked again until then.
+pub fn gather(up: &[HWND]) -> bool {
+    let Some((&first, rest)) = up.split_first() else { return true };
+    let flat = |h: &HWND| !WINDOW_EX_STYLE(unsafe { GetWindowLongPtrW(*h, GWL_EXSTYLE) } as u32).contains(WS_EX_TOPMOST);
+    match behind(&windows().into_iter().filter(flat).collect::<Vec<_>>(), first, rest) {
+        None => false,
+        Some(true) => true,
+        Some(false) => {
+            // Only a program in front may put windows on top, but anyone may put one right below another. From the back, so the order stays.
+            for &h in rest.iter().rev() {
+                unsafe {
+                    let _ = SetWindowPos(h, Some(first), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
+                }
+            }
+            false
+        }
+    }
+}
+
+/// Whether `rest` lies right behind `first`. `None` while that is not in front. `all` is every window from the front to the back.
+fn behind(all: &[HWND], first: HWND, rest: &[HWND]) -> Option<bool> {
+    (all.first() == Some(&first)).then(|| all[1..].starts_with(rest))
+}
+
+/// Those of `wins` that are not small, from the front to the back. `all` is every window in that order.
+fn upper(all: &[HWND], wins: &[HWND], small: impl Fn(HWND) -> bool) -> Vec<HWND> {
+    all.iter().copied().filter(|h| wins.contains(h) && !small(*h)).collect()
 }
 
 /// The same without the way out of the dock, for Alt+Tab.
@@ -372,6 +414,37 @@ pub fn run(exe: &str, args: &str) {
 mod tests {
     use super::*;
 
+    fn explorer() -> String {
+        format!("{}\\explorer.exe", std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into())).to_lowercase()
+    }
+
+    #[test]
+    fn a_folder_in_the_start_menu_does_not_name_file_explorer() {
+        let (mut c, exe) = (Catalog::default(), "c:\\windows\\explorer.exe");
+        let e = |name: &str, id: &str, target: &str| Entry { name: name.into(), id: id.into(), target: target.into() };
+        c.add(e("A Kit", "Microsoft.AutoGenerated.{1}", exe));
+        c.add(e("Editor", "editor", "c:\\editor.exe"));
+        c.index();
+        assert!(c.of_exe(exe).is_none(), "then it is named after its file");
+        c.add(e("File Explorer", "Microsoft.Windows.Explorer", "::{52205fd8-5dfb-447d-801a-d0b52f2e83e1}"));
+        c.index();
+        assert_eq!(c.of_exe("C:\\WINDOWS\\explorer.exe").unwrap().name, "File Explorer");
+        assert_eq!(c.of_exe("C:\\Editor.exe").unwrap().name, "Editor");
+    }
+
+    #[test]
+    fn an_app_comes_with_the_windows_that_are_not_small() {
+        let w = |v: &[isize]| v.iter().map(|n| HWND(*n as *mut _)).collect::<Vec<_>>();
+        let small = |h: HWND| h.0 as isize == 4;
+        assert_eq!(upper(&w(&[9, 3, 8, 1, 4, 2]), &w(&[1, 2, 3, 4]), small), w(&[3, 1, 2]), "from the front to the back");
+        assert_eq!(upper(&w(&[9, 4]), &w(&[4]), small), w(&[]), "then the first one comes out of the dock");
+        let at = |all: &[isize]| behind(&w(all), w(&[3])[0], &w(&[1, 2]));
+        assert_eq!(at(&[9, 3, 8, 1, 2]), None, "not in front yet");
+        assert_eq!(at(&[3, 9, 8, 1, 2]), Some(false));
+        assert_eq!(at(&[3, 1, 9, 2]), Some(false), "one is left behind");
+        assert_eq!(at(&[3, 1, 2, 9]), Some(true));
+    }
+
     #[test]
     fn a_folder_opens_with_what_the_user_chose() {
         for (path, folder) in [("shell:Downloads", true), ("C:\\Windows", true), ("shell:AppsFolder\\Chrome", false), ("C:\\Windows\\explorer.exe", false)] {
@@ -400,7 +473,7 @@ mod tests {
             ("Google Chrome", "chrome", "C:\\b\\chrome.exe", false),
             ("Chat", "chat", "C:\\c\\update.exe", true),
         ]);
-        let of = |exe: &str| c.by_exe.get(&exe.to_lowercase()).map(|&i| c.list[i].name.as_str());
+        let of = |exe: &str| c.of_exe(exe).map(|e| e.name.as_str());
         assert_eq!(of(&explorer()), Some("File Explorer"));
         assert_eq!(of("C:\\b\\chrome.exe"), Some("Google Chrome"));
         assert_eq!(of("C:\\c\\update.exe"), Some("Chat"), "there is no better one");

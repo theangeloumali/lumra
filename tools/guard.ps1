@@ -14,10 +14,13 @@ Add-Type -Namespace GD -Name W -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
 [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
 [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
+[DllImport("user32.dll")] public static extern IntPtr GetTopWindow(IntPtr h);
+[DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint c);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
-[DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
+[DllImport("user32.dll", EntryPoint="GetWindowLongPtrW")] public static extern IntPtr GetWindowLong(IntPtr h, int n);
+[DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, uint a, out int v, int n);
 public struct P { public int X, Y; }
-public struct R { public int L, T, R2, B; }
+public struct R { public int L, T, Ri, B; }
 "@
 function Test-Ours([IntPtr]$h, [int[]]$more = @()) {
     $p = [uint32]0; [void][GD.W]::GetWindowThreadProcessId([GD.W]::GetAncestor($h, 2), [ref]$p)
@@ -43,7 +46,7 @@ function Assert-OurKeys([int[]]$more = @()) {
 function To-Front([IntPtr]$h, [int[]]$more = @()) {
     if ([GD.W]::GetForegroundWindow() -eq $h) { return }
     Real-Pixels; $r = New-Object GD.W+R; [void][GD.W]::GetWindowRect($h, [ref]$r); $was = New-Object GD.W+P; [void][GD.W]::GetCursorPos([ref]$was)
-    [GD.W]::mouse_event(1, 0, 0, 0, [UIntPtr]::Zero); $lifted = -not ([GD.W]::GetWindowLong($h, -20) -band 8); [void][GD.W]::SetWindowPos($h, [IntPtr](-1), 0, 0, 0, 0, 0x13); Start-Sleep -Milliseconds 100
+    [GD.W]::mouse_event(1, 0, 0, 0, [UIntPtr]::Zero); $lifted = -not ([int64][GD.W]::GetWindowLong($h, -20) -band 8); [void][GD.W]::SetWindowPos($h, [IntPtr](-1), 0, 0, 0, 0, 0x13); Start-Sleep -Milliseconds 100
     [void][GD.W]::SetCursorPos($r.L + (Scaled 150), $r.T + (Scaled 18)); Start-Sleep -Milliseconds 100; Assert-Ours $more
     foreach ($m in 2, 4) { [GD.W]::mouse_event($m, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }
     if ($lifted) { [void][GD.W]::SetWindowPos($h, [IntPtr](-2), 0, 0, 0, 0, 0x13) }
@@ -62,12 +65,24 @@ function Start-Cover([string]$Picture = '', [int]$Seconds = 30) {
     }
     Stop-Process $b -ErrorAction SilentlyContinue; throw 'the test wallpaper did not appear'
 }
-function Assert-Covered($x, $y, $w, $h, $cover) {
+function Assert-Covered($x, $y, $w, $t, $cover) {
     Real-Pixels
     foreach ($i in 0..8) { foreach ($j in 0..8) {
-        $p = New-Object GD.W+P; $p.X = $x + [int](($w - 1) * $i / 8); $p.Y = $y + [int](($h - 1) * $j / 8)
+        $p = New-Object GD.W+P; $p.X = $x + [int](($w - 1) * $i / 8); $p.Y = $y + [int](($t - 1) * $j / 8)
         if ($p.Y -ge 1196) { continue }
         $f = [GD.W]::WindowFromPoint($p); $o = [uint32]0; [void][GD.W]::GetWindowThreadProcessId($f, [ref]$o)
         if (-not (Test-Ours $f $cover.Id)) { throw "a window of $((Get-Process -Id $o -ErrorAction SilentlyContinue).Name) is in the way at $($p.X),$($p.Y), so no picture was taken" }
     } }
+    # Our glass is wider than its window, and one can see through it. So nothing foreign may lie anywhere above the cover either.
+    for ($h = [GD.W]::GetTopWindow([IntPtr]::Zero); $h -ne [IntPtr]::Zero; $h = [GD.W]::GetWindow($h, 2)) {
+        if (-not [GD.W]::IsWindowVisible($h)) { continue }
+        $o = [uint32]0; [void][GD.W]::GetWindowThreadProcessId($h, [ref]$o)
+        $r = New-Object GD.W+R; [void][GD.W]::GetWindowRect($h, [ref]$r); $gone = 0; [void][GD.W]::DwmGetWindowAttribute($h, 14, [ref]$gone, 4)
+        if ($gone -or ([int64][GD.W]::GetWindowLong($h, -20) -band 0x20) -or $r.L -ge $x + $w -or $r.Ri -le $x -or $r.T -ge $y + $t -or $r.B -le $y) { continue }
+        # The cover reaches over all of it, except that the menu bar pushes it down and the last lines stay free.
+        if ($cover -and @($cover.Id) -contains $o) { if ($r.L -le $x -and $r.Ri -ge $x + $w -and $r.T -le [math]::Max($y, 40) -and $r.B -ge [math]::Min($y + $t, 1196)) { return }; continue }
+        if (Test-Ours $h) { continue }
+        throw "a window of $((Get-Process -Id $o -ErrorAction SilentlyContinue).Name) lies above the cover, so no picture was taken"
+    }
+    throw 'the cover is not there, so no picture was taken'
 }

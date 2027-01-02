@@ -12,7 +12,7 @@ A light, macOS style desktop for Windows 11: menu bar, Dock, Island, search, Ove
 - **Native.** No browser engine, and no graphics card needed.
 - **Careful.** Nothing is injected into other programs or into Windows. No administrator rights are needed.
 - **Yours.** A settings window, and one text file behind it.
-- **Private.** It sends nothing over the internet.
+- **Private.** It sends nothing about you or your PC, and only goes online to look for updates when you let it.
 - **Easy to undo.** Quit it, and the Windows taskbar is back. Uninstall it, and Windows' settings are as before.
 
 ## What is in it
@@ -135,9 +135,9 @@ Windows will probably warn you: the program is new and not signed, because a cer
 
 The old values are written down first.
 
-**To update**, download the new version and run its `Install.cmd`. Your settings and your wallpaper stay.
+**To update**, open **⌘, Software Update...** and click **Check Now**. When there is a newer version, **Update...** downloads and installs it. If the new one does not start, the earlier one comes back. Your settings and your wallpaper stay. Versions before 0.2.4 do not have this yet: download the new one and run its `Install.cmd`, which always works too.
 
-**To remove it**, double-click **Uninstall.cmd** in the same folder. It puts back everything above. Your settings stay in `%USERPROFILE%\.config\lumra`; `Uninstall.cmd -All` removes them too.
+**To remove it**, open **⌘, Desktop Settings, Lumra** and choose **Uninstall...**. It puts back everything above. Your settings stay in `%USERPROFILE%\.config\lumra`; **Delete All...** removes them too. `Uninstall.cmd` and `Uninstall.cmd -All` in the folder of the download do the same.
 
 ## First steps
 
@@ -176,11 +176,12 @@ A second program makes Windows' sign-in and unlock screen look like that of a Ma
 
 ## Privacy
 
-- Lumra sends nothing over the internet. A web search opens in your browser.
+- Lumra sends nothing about you or your PC over the internet. A web search opens in your browser.
+- **Updates:** Lumra asks GitHub for the newest version when you click Check Now or Update, or once a day when you switch that on (it is off at first). It only reads files of this project there. As with every visit, GitHub sees your IP address, and that the program is called Lumra. What is downloaded has to match the checksum beside it on GitHub, or nothing is installed.
 - What you copied is only remembered when you switch that on, only in memory, and never written to the disk. It is gone after 8 hours, when Lumra ends, or when you switch it off. What programs mark as private, as password managers do, is left out. A password copied from a program that does not mark it is kept like any other text.
 - The Island reads the title, artist and cover of the song from Windows. They are only kept in memory, and `island.music = false` stops it.
 - Alt+Tab, Windows+Tab and the Windows key need a keyboard hook. It only reacts to those and to the keys used while switching, and never stores a key or passes it on. It also sends one unused key and one empty mouse movement, so that menus stay closed and Windows allows the switch.
-- Notifications are read only while Notification Center is open and are not saved.
+- Notifications are read while Notification Center is open, and while the badges on the Dock (on at first) or our own banners are on. What they say is never saved. For the badges, Lumra keeps the names of apps and when you last looked at them, in `badges.txt` in the settings folder. `dock.badges = false` stops that and removes the file.
 - The networks nearby are read only while the Wi-Fi list is open and are not saved. Windows only shows them while its Location setting is on, and may mark Lumra there as a program that asked.
 
 ## Build it yourself

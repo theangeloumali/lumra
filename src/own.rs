@@ -37,7 +37,8 @@ pub const SETTINGS: Own = Own { id: "lumra:settings", name: "Desktop Settings", 
 pub const ACTIVITY: Own = Own { id: "lumra:activity", name: "Activity Monitor", word: "activity", many: false };
 pub const PREVIEW: Own = Own { id: "lumra:preview", name: "Preview", word: "preview", many: true };
 pub const FILES: Own = Own { id: "lumra:files", name: "Files", word: "files", many: true };
-pub const ALL: [&Own; 4] = [&SETTINGS, &ACTIVITY, &PREVIEW, &FILES];
+pub const WELCOME: Own = Own { id: "lumra:welcome", name: "Welcome to Lumra", word: "welcome", many: false };
+pub const ALL: [&Own; 5] = [&SETTINGS, &ACTIVITY, &PREVIEW, &FILES, &WELCOME];
 
 /// Says on each of our windows which one of ALL it is, counted from 1, because the title can be the name of a file.
 const MARK: PCWSTR = w!("lumra own");
