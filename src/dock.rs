@@ -1491,7 +1491,7 @@ impl Dock {
         }
         let front = app().active.get();
         let calling = self.calls.borrow().among(&wins);
-        match wins.contains(&front).then_some(front) {
+        match chosen(&wins, front, in_front()) {
             _ if id == APPS => crate::show_apps(),
             _ if id == BIN => apps::open("shell:RecycleBinFolder"),
             _ if calling.is_some() => calling.into_iter().for_each(apps::activate),
@@ -1640,6 +1640,10 @@ fn dot(t: &Tile, active: HWND, asks: bool, behind: bool) -> Option<Dot> {
     } else {
         behind.then_some(Dot::Behind)
     }
+}
+
+fn chosen(wins: &[HWND], last: HWND, front: HWND) -> Option<HWND> {
+    Some(last).filter(|h| wins.contains(h) && (wins.len() == 1 || *h == front))
 }
 
 fn in_front() -> HWND {
@@ -2367,6 +2371,16 @@ mod tests {
             out.extend(all.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
             fs::write(p, out).unwrap();
         }
+    }
+
+    #[test]
+    fn only_an_app_that_is_really_in_front_lists_its_windows() {
+        let w = |n: isize| HWND(n as *mut _);
+        let (two, desktop) = ([w(1), w(2)], w(9));
+        assert_eq!(chosen(&two, w(1), w(1)), Some(w(1)));
+        assert_eq!(chosen(&two, w(1), desktop), None, "both were minimised, or the desktop was clicked: they come to the front");
+        assert_eq!(chosen(&two[..1], w(1), desktop), Some(w(1)), "the only one goes and comes");
+        assert_eq!(chosen(&two, w(5), w(5)), None);
     }
 
     #[test]

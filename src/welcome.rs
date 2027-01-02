@@ -9,7 +9,12 @@ use crate::{
     update,
     win::*,
 };
-use std::{cell::Cell, fs, path::PathBuf, rc::Rc};
+use std::{
+    cell::Cell,
+    fs,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 use windows::{
     Win32::{
         Foundation::*,
@@ -118,6 +123,12 @@ fn due(last: Option<&str>, known: bool, now: &str) -> Option<usize> {
     }
 }
 
+fn put_off(paper: &Path, page: usize) {
+    if page == HELLO {
+        let _ = fs::write(paper, "");
+    }
+}
+
 /// Lumra has started. `known` tells that it ran here before.
 pub fn greet(known: bool) {
     let last = fs::read_to_string(paper()).ok();
@@ -128,7 +139,7 @@ pub fn greet(known: bool) {
     let now = env!("CARGO_PKG_VERSION");
     let Some(p) = due(last.as_deref(), known, now) else { return };
     if full::busy() || lock::locked() {
-        return; // the next start is soon enough
+        return put_off(&paper(), p); // the next start is soon enough
     }
     // First of all, so it can never come again and again. If that is not possible, it does not come at all.
     if fs::write(paper(), now).is_ok() {
@@ -335,6 +346,17 @@ mod tests {
         assert_eq!(due(Some("0.2.3"), true, "0.2.3"), None, "seen");
         assert_eq!(due(Some("0.3.0"), true, "0.2.3"), None, "back to an older one");
         assert_eq!(due(Some(""), true, "0.2.3"), Some(HELLO), "asked for by a test");
+    }
+
+    #[test]
+    fn a_new_user_is_still_greeted_as_one_at_the_next_start() {
+        let paper = std::env::temp_dir().join(format!("lumra-welcome-{}.txt", std::process::id()));
+        put_off(&paper, HELLO);
+        let last = fs::read_to_string(&paper).ok();
+        let _ = fs::remove_file(&paper);
+        assert_eq!(due(last.as_deref(), true, "0.2.3"), Some(HELLO));
+        put_off(&paper, NEW);
+        assert!(!paper.exists(), "the news come at the next start anyway");
     }
 
     #[test]

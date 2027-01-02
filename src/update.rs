@@ -1,7 +1,7 @@
 //! Updates from GitHub. Lumra only goes online for this when somebody clicks Check Now or Update, or once a day when that
 //! is switched on. It reads the checksums of the newest release, which also tell its version, and the list of changes. What it
 //! downloads has to match its checksum. Then tools/update.ps1 puts it in place, because a program cannot replace itself.
-use crate::{cfg, leave, win::wide};
+use crate::{cfg, leave, screens, win::wide};
 use std::{
     cell::{Cell, RefCell},
     ffi::c_void,
@@ -217,10 +217,8 @@ pub fn ask() -> State {
         Fresh { changes: log.map(|t| changes(&String::from_utf8_lossy(&t), &v)).unwrap_or_default(), version: v.clone() }
     });
     let _ = fs::write(paper(), [vec![v], found.iter().flat_map(|f| f.changes.clone()).collect()].concat().join("\n"));
-    unsafe {
-        if let Ok(h) = FindWindowW(w!("LumraWindow"), crate::MAIN) {
-            let _ = PostMessageW(Some(h), crate::COMMAND, WPARAM(HEARD), LPARAM(0));
-        }
+    for h in (1..=screens::list().len()).filter_map(screens::window) {
+        let _ = unsafe { PostMessageW(Some(h), crate::COMMAND, WPARAM(HEARD), LPARAM(0)) };
     }
     found.map_or(State::Newest, State::Found)
 }
@@ -234,15 +232,23 @@ pub fn known() -> Option<Fresh> {
 }
 
 /// Downloads the newest version, checks and unpacks it. `seen` hears how much is here, in percent.
-pub fn load(seen: &mut dyn FnMut(u32)) -> State {
-    match unpacked(seen) {
+pub fn load(wanted: &str, seen: &mut dyn FnMut(u32)) -> State {
+    match unpacked(wanted, seen) {
         Ok((folder, version)) => State::Ready(folder, version),
         Err(e) => State::Failed(e),
     }
 }
 
-fn unpacked(seen: &mut dyn FnMut(u32)) -> std::result::Result<(PathBuf, String), String> {
-    let Some((v, sum)) = sums()?.filter(|(v, _)| older(NOW, v)) else { return Err("This is the newest version already.".into()) };
+fn agreed(newest: Option<(String, String)>, wanted: &str) -> std::result::Result<(String, String), String> {
+    match newest.filter(|(v, _)| older(NOW, v)) {
+        None => Err("This is the newest version already.".into()),
+        Some((v, _)) if v != wanted => Err(format!("Lumra {v} came out in the meantime, so nothing was changed. Look again.")),
+        Some(found) => Ok(found),
+    }
+}
+
+fn unpacked(wanted: &str, seen: &mut dyn FnMut(u32)) -> std::result::Result<(PathBuf, String), String> {
+    let (v, sum) = agreed(sums()?, wanted)?;
     let zip = get("github.com", &ours(&format!("/releases/download/v{v}/lumra-{v}-x64.zip")), MOST, &mut |n, all| {
         if all > 0 {
             seen((n * 100 / all) as u32);
@@ -392,6 +398,14 @@ mod tests {
             assert!(!text.contains(&original), "{file} would replace our version with theirs");
         }
         assert!(PAGE.starts_with(HOME) && ours("/x").ends_with("/lumra/x") && !HOME.contains(&original));
+    }
+
+    #[test]
+    fn only_the_version_that_was_agreed_to_is_installed() {
+        let there = |v: &str| Some((v.to_string(), SUM.to_string()));
+        assert_eq!(agreed(there("9.0.1"), "9.0.1"), Ok(("9.0.1".into(), SUM.into())));
+        assert!(agreed(there("9.0.2"), "9.0.1").unwrap_err().contains("9.0.2"), "it came out after the question");
+        assert!(agreed(there(NOW), NOW).is_err() && agreed(None, "9.0.1").is_err());
     }
 
     #[test]

@@ -30,7 +30,6 @@ use windows::{
             Direct2D::{Common::*, *},
             Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
         },
-        System::DataExchange::COPYDATASTRUCT,
         UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
     core::*,
@@ -440,11 +439,12 @@ static PAGES: [Page; 17] = [
 ];
 
 const W: f32 = 690.0;
-const H: f32 = 712.0;
+const H: f32 = 680.0;
 const SIDE: f32 = 196.0;
 const M: f32 = 20.0;
 const TOP: f32 = 52.0;
-const LIST: f32 = TOP + 38.0;
+const LIST: f32 = TOP + 36.0;
+const STEP: f32 = 32.0;
 const MOST: usize = 14;
 const BETWEEN: f32 = 12.0;
 const TRACK: f32 = 224.0;
@@ -573,17 +573,14 @@ pub fn open_file() {
 fn tell(what: &str) {
     unsafe {
         let Ok(h) = FindWindowW(w!("LumraWindow"), crate::MAIN) else { return };
-        let d = COPYDATASTRUCT { dwData: 0, cbData: what.len() as u32, lpData: what.as_ptr() as *mut _ };
-        let _ = SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), LPARAM(&d as *const _ as isize), SMTO_ABORTIFHUNG, 300, None);
+        send_text(h, what);
     }
 }
 
 /// The desktop's side of `tell`.
 pub fn heard(l: LPARAM) {
-    let d = unsafe { &*(l.0 as *const COPYDATASTRUCT) };
-    let text = if d.cbData == 0 || d.lpData.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(d.lpData as *const u8, d.cbData.min(200) as usize) } };
-    let a = app();
-    let Some((key, v)) = std::str::from_utf8(text).ok().and_then(|t| t.split_once('=')) else {
+    let (text, a) = (unsafe { sent_text(l) }, app());
+    let Some((key, v)) = text.split_once('=') else {
         a.trying.set(false);
         crate::apply_settings();
         if let Some(d) = a.dock.get() {
@@ -640,7 +637,7 @@ impl Settings {
         let c = app().cfg();
         let mut v = vec![(Zone::Close, rect(13.0, 13.0, 31.0, 31.0)), (Zone::Mini, rect(33.0, 13.0, 51.0, 31.0))];
         v.push((Zone::Find, rect(10.0, TOP - 4.0, SIDE - 10.0, TOP + 26.0)));
-        let line = |i: usize| rect(10.0, LIST + 34.0 * i as f32, SIDE - 10.0, LIST + 32.0 + 34.0 * i as f32);
+        let line = |i: usize| rect(10.0, LIST + STEP * i as f32, SIDE - 10.0, LIST + STEP * (i + 1) as f32 - 2.0);
         if self.query.borrow().is_empty() {
             v.extend((0..PAGES.len()).map(|i| (Zone::Page(i), line(i))));
         } else {
@@ -964,8 +961,12 @@ impl Settings {
         let list: String = f.changes.iter().map(|c| format!("\u{2022} {c}\n")).collect();
         let text = format!("{list}{}Lumra closes for a moment. Your settings stay.", if list.is_empty() { "" } else { "\n" });
         let me = self.clone();
-        let act = Rc::new(move || me.work(State::Loading(0), |seen| update::load(seen)));
-        let _ = ask::show(Question { glyph: "\u{E896}", title: format!("Update to Lumra {}?", f.version), text, yes: "Update".into(), act, careful: false });
+        let title = format!("Update to Lumra {}?", f.version);
+        let act = Rc::new(move || {
+            let wanted = f.version.clone();
+            me.work(State::Loading(0), move |seen| update::load(&wanted, seen))
+        });
+        let _ = ask::show(Question { glyph: "\u{E896}", title, text, yes: "Update".into(), act, careful: false });
     }
 
     /// Does something slow on a thread of its own. What it says arrives as NEWS.
@@ -1644,7 +1645,7 @@ mod tests {
         assert_eq!(names("ADMIN prompt")[..], ["Show waiting admin prompts"]);
         assert_eq!(names("island")[0], "Island");
         assert!(names("taskbar").contains(&"Hide the Windows taskbar") && names("blur")[..] == ["Blur"]);
-        assert!(find("e").len() <= MOST && LIST + 34.0 * MOST.max(PAGES.len()) as f32 <= H - 42.0);
+        assert!(find("e").len() <= MOST && LIST + STEP * MOST.max(PAGES.len()) as f32 <= H - 42.0);
     }
 
     #[test]
@@ -1666,6 +1667,12 @@ mod tests {
         let mut missing: Vec<_> = c.all().map(|(k, _)| k).filter(|k| !elsewhere.contains(k) && !all().any(|r| r.key == *k)).collect();
         missing.sort();
         assert!(missing.is_empty(), "no switch for {missing:?}");
+    }
+
+    #[test]
+    fn the_menu_bar_never_covers_the_buttons_of_the_window() {
+        let (laptop, bar, close) = (720.0, 28.0, 13.0);
+        assert!((laptop - H) * 0.42 + close > bar, "1920 by 1080 at 150%");
     }
 
     #[test]

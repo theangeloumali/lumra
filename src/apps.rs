@@ -234,19 +234,26 @@ pub fn activate(h: HWND) {
 /// Brings all these windows of an app to the front, as they lie on each other now. Minimised ones stay in the dock,
 /// unless there is nothing else. Returns those that come, for `gather`.
 pub fn activate_all(wins: &[HWND]) -> Vec<HWND> {
-    let up = upper(&windows(), wins, |h| unsafe { IsIconic(h) }.as_bool());
-    if let Some(&first) = up.first().or(wins.first()) {
+    let up = upper(&windows(), wins, |h| on_top(h) || unsafe { IsIconic(h) }.as_bool());
+    if let Some(first) = leader(&up, wins, on_top) {
         activate(first);
     }
     up
+}
+
+fn on_top(h: HWND) -> bool {
+    WINDOW_EX_STYLE(unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32).contains(WS_EX_TOPMOST)
+}
+
+fn leader(up: &[HWND], wins: &[HWND], on_top: impl Fn(HWND) -> bool) -> Option<HWND> {
+    up.first().or_else(|| wins.iter().find(|h| !on_top(**h))).or(wins.first()).copied()
 }
 
 /// Puts the other windows right below the first one, once that is in front: Windows takes a moment for it. Returns
 /// whether there is nothing left to do. To be asked again until then.
 pub fn gather(up: &[HWND]) -> bool {
     let Some((&first, rest)) = up.split_first() else { return true };
-    let flat = |h: &HWND| !WINDOW_EX_STYLE(unsafe { GetWindowLongPtrW(*h, GWL_EXSTYLE) } as u32).contains(WS_EX_TOPMOST);
-    match behind(&windows().into_iter().filter(flat).collect::<Vec<_>>(), first, rest) {
+    match behind(&windows().into_iter().filter(|h| !on_top(*h)).collect::<Vec<_>>(), first, rest) {
         None => false,
         Some(true) => true,
         Some(false) => {
@@ -443,6 +450,16 @@ mod tests {
         assert_eq!(at(&[3, 9, 8, 1, 2]), Some(false));
         assert_eq!(at(&[3, 1, 9, 2]), Some(false), "one is left behind");
         assert_eq!(at(&[3, 1, 2, 9]), Some(true));
+    }
+
+    #[test]
+    fn a_window_that_is_always_on_top_does_not_keep_the_others_behind() {
+        let w = |v: &[isize]| v.iter().map(|n| HWND(*n as *mut _)).collect::<Vec<_>>();
+        let film = |h: HWND| h.0 as isize == 7;
+        let of = |up: &[isize], wins: &[isize]| leader(&w(up), &w(wins), film).map(|h| h.0 as isize);
+        assert_eq!(of(&[3, 1], &[7, 1, 3]), Some(3));
+        assert_eq!(of(&[], &[7, 4]), Some(4), "the other one is in the dock, and comes out");
+        assert_eq!((of(&[], &[7]), of(&[], &[])), (Some(7), None));
     }
 
     #[test]

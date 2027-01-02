@@ -25,6 +25,12 @@ try {
     Check 'and leaves the other branches alone' ($mine -eq (In ours rev-parse feat/mine) -and $was.Split(' ')[1] -eq (In ours rev-parse main))
     $said = Sync; Check 'then there is nothing new any more' ($said -like 'Nothing new*')
 
+    $null = In theirs switch -q -c side; $null = In theirs commit -q --allow-empty -m 'aside'; $null = In theirs switch -q main
+    $null = In theirs merge -q --no-ff --no-commit side; Save theirs joined.txt "joined`n" 'joined by hand'
+    $null = In ours fetch -q origin side; $null = In ours merge -q -m 'took the side' FETCH_HEAD
+    $said = Sync; Check 'sees what only a merge of theirs brings' ($said -like '*1 new in the original*joined by hand*') $said
+    $null = Sync -Merge; Check 'and brings it in' (Test-Path "$dir\ours\joined.txt")
+
     Save ours dock.txt "one`nour two`nthree`n" 'we change the second line'; Save theirs dock.txt "one`ntheir two`nthree`n" 'they change the second line'
     $from = In ours branch --show-current; $said = Sync
     Check 'names the file that both changed' ($code -eq 0 -and $said -like '*Both sides changed the same lines in 1*dock.txt*')
@@ -32,6 +38,6 @@ try {
     Check 'and stops there for a decision' ($code -eq 1 -and $said -like '*need a decision*dock.txt*' -and (In ours diff --name-only --diff-filter=U) -eq 'dock.txt')
     $null = In ours merge --abort; $null = In ours switch -q $from
     Check 'giving up brings everything back' ((Get-Content "$dir\ours\dock.txt") -join "|" -eq "one|our two|three")
-    Check 'nothing was sent to the original' ((In theirs log --format=%s) -join '|' -eq 'they change the second line|a new thing of theirs|the first state')
+    Check 'nothing was sent to the original' ((In theirs log --format=%s) -join '|' -eq 'they change the second line|joined by hand|aside|a new thing of theirs|the first state')
 } finally { if ($dir -like '*\lumra-sync-*') { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue } }
 if ($script:bad) { "$script:bad check(s) failed"; exit 1 } else { 'all checks passed' }

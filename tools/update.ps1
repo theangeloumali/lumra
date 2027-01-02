@@ -7,10 +7,12 @@ $ErrorActionPreference = 'Stop'; $Window = $true
 $old = Join-Path $Home2 'lumra.old'; $ready = Join-Path $Home2 'started.txt'
 $shell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
 function Get-Installed { @(Get-Ours | Where-Object Path -eq $Exe) }
+Add-Type -Namespace Lumra -Name Main -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string kind, string title); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint id);'
+function Get-Desktop { $id = [uint32]0; [void][Lumra.Main]::GetWindowThreadProcessId([Lumra.Main]::FindWindow('LumraWindow', 'Lumra main'), [ref]$id); $id }
 # True when the desktop was ready after this time, and still runs a moment later.
 function Test-Runs($since) {
     for ($i = 0; $i -lt 120; $i++) {
-        if ((Test-Path $ready) -and (Get-Item $ready).LastWriteTime -gt $since -and (Get-Installed)) { Start-Sleep 4; return (Get-Item $ready).LastWriteTime -lt (Get-Date).AddSeconds(-3) -and [bool](Get-Installed) }
+        if ((Test-Path $ready) -and (Get-Item $ready).LastWriteTime -gt $since -and ($id = Get-Desktop)) { Start-Sleep 4; return $id -eq (Get-Desktop) }
         Start-Sleep -Milliseconds 500
     }
     $false

@@ -146,6 +146,10 @@ pub fn window(n: usize) -> Option<HWND> {
     unsafe { FindWindowW(w!("LumraWindow"), PCWSTR(title(n).as_ptr())) }.ok().filter(|h| !h.is_invalid())
 }
 
+pub fn others() -> Vec<HWND> {
+    COPIES.with_borrow(|c| c.iter().filter_map(|(s, _)| window(s.n)).collect())
+}
+
 pub fn pass(command: usize, l: isize) -> bool {
     if first() {
         return false;

@@ -12,8 +12,11 @@ function Must { $out = Git @args; if ($script:code) { throw "git $($args -join '
 
 $null = Must fetch --no-tags --no-write-fetch-head $From "+refs/heads/${Branch}:$ref"
 $here = Must rev-parse --abbrev-ref HEAD
+$null = Git merge-base --is-ancestor $ref HEAD
+if (-not $script:code) { "Nothing new: $here has everything the original project has."; exit 0 }
+if ($script:code -gt 1) { throw 'git could not compare the two.' }
 $new = @(Must log --no-merges --reverse '--format=%h  %as  %s' "HEAD..$ref")
-if (-not $new) { "Nothing new: $here has everything the original project has."; exit 0 }
+if (-not $new) { $new = @(Must log --reverse '--format=%h  %as  %s' "HEAD..$ref") }
 
 "$($new.Count) new in the original project that $here does not have:"
 $new | ForEach-Object { "  $_" }

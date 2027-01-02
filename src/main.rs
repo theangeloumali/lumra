@@ -499,6 +499,7 @@ impl win::Win for Main {
                 }
             }
             TRAY => if let Some(b) = a.bar.get() { b.extras.changed(b) },
+            WM_COPYDATA if !screens::first() => badge::told(l),
             WM_COPYDATA => settings::heard(l),
             WM_HOTKEY if w.0 == 2 => show_apps(),
             WM_HOTKEY if w.0 == 3 => lock::lock(),
@@ -585,6 +586,7 @@ impl win::Win for Main {
                 15 => { let _ = bar::ask(l.0 == 0); }
                 16 => { let _ = std::fs::write(cfg::dir().join("ask.txt"), a.ask.get().map_or("open=false\n".into(), |q| q.describe())); }
                 stack::FOLDERS => stack::changed(),
+                badge::ASKED => badge::tell(),
                 update::HEARD => {
                     update::heard();
                     refresh();
@@ -711,10 +713,12 @@ fn run() -> Result<i32> {
         a.look.set((a.light(), sys::transparency()));
         if !first {
             screens::end_with_the_main_copy(main);
+            update::heard();
             relayout();
             let _ = RegisterShellHookWindow(main);
             load_catalog(main);
             full::start();
+            screens::pass(badge::ASKED, 0);
             SetTimer(Some(main), TICK, 2000, None);
             let code = turn();
             release_edges(a);

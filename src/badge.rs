@@ -1,8 +1,13 @@
 //! Counts the notifications that wait for each app, for the badges on the dock: those that came since the app was in front
 //! the last time. Only the names of apps and times are kept, never what a notification says.
-use crate::{app::app, cfg, lock, notes};
+use crate::{app::app, cfg, lock, notes, screens, win};
 use std::{cell::RefCell, collections::HashMap, fs, path::PathBuf};
-use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::GetForegroundWindow};
+use windows::Win32::{
+    Foundation::{HWND, LPARAM},
+    UI::WindowsAndMessaging::GetForegroundWindow,
+};
+
+pub const ASKED: usize = 71;
 
 /// An app by the name Windows gives it, and when its notification came, see `notes::now`.
 pub type Waiting = Vec<(String, i64)>;
@@ -43,6 +48,15 @@ impl Book {
         let new = count != self.count;
         self.count = count;
         new
+    }
+
+    fn tell(&self) -> String {
+        self.count.iter().map(|(app, n)| format!("{n} {app}\n")).collect()
+    }
+
+    fn told(text: &str) -> Self {
+        let count = text.lines().filter_map(|l| l.split_once(' ')).filter_map(|(n, app)| Some((app.to_string(), n.parse().ok()?)));
+        Self { count: count.collect(), ..Default::default() }
     }
 
     fn of(&self, app: &str) -> usize {
@@ -93,7 +107,7 @@ pub fn heard(all: Waiting) {
 
 /// This window is in front, so what its app had to say has been seen. Returns whether that changed a badge.
 pub fn front(h: HWND) -> bool {
-    if BOOK.with_borrow(|b| b.as_ref().is_none_or(|b| b.count.is_empty())) {
+    if !screens::first() || BOOK.with_borrow(|b| b.as_ref().is_none_or(|b| b.count.is_empty())) {
         return false; // nearly always
     }
     let Some(id) = app().entry(h).map(|e| e.id.to_lowercase()) else { return false };
@@ -119,6 +133,17 @@ fn show() {
     if let Some(d) = app().dock.get() {
         d.badged();
     }
+    tell();
+}
+
+pub fn tell() {
+    let text = BOOK.with_borrow(|b| b.as_ref().map_or(String::new(), Book::tell));
+    screens::others().into_iter().for_each(|h| win::send_text(h, &text));
+}
+
+pub fn told(l: LPARAM) {
+    BOOK.set(Some(Book::told(&unsafe { win::sent_text(l) })));
+    show();
 }
 
 /// What the badge says.
@@ -172,6 +197,14 @@ mod tests {
         assert!(!b.sum());
         b.all.clear();
         assert!(b.sum());
+    }
+
+    #[test]
+    fn the_docks_on_other_screens_hear_the_same_numbers() {
+        let b = book("100\n", &[("two words!App", 101), ("two words!App", 102), ("Chat", 120)]);
+        let other = Book::told(&b.tell());
+        assert_eq!((other.of("Two Words!App"), other.of("chat"), other.of("none")), (2, 1, 0));
+        assert!(Book::told(&Book::default().tell()).count.is_empty(), "badges are off");
     }
 
     #[test]
