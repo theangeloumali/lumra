@@ -24,6 +24,7 @@ use std::{
     collections::HashMap,
     f32::consts::PI,
     fs,
+    ops::Range,
     path::PathBuf,
     rc::Rc,
     time::Instant,
@@ -61,6 +62,7 @@ pub struct Dock {
     tiles: RefCell<Vec<Tile>>,
     pub icons: Icons,
     art: RefCell<Option<Art>>,
+    drawn: RefCell<Option<Drawn>>,
     floor: Cell<Floor>,       // the screen, seen from where the dock stands
     room: Cell<(f32, f32)>,   // the part of that edge it can have
     aim: Cell<f32>,           // where the mouse really is, along that edge
@@ -312,11 +314,37 @@ enum Dot {
 }
 
 /// What there is to see of icon `i`: where it starts and how large it is, how high it hops, and its dot.
+#[derive(Clone, Copy, PartialEq)]
 struct Shown {
     i: usize,
     at: (f32, f32),
     hop: f32,
     dot: Option<Dot>,
+    badge: usize,
+}
+
+struct Drawn {
+    corner: (i32, i32),
+    base: f32,
+    ends: [f32; 4],
+    icons: Vec<Shown>,
+    name: Option<(usize, D2D_RECT_F)>,
+}
+
+impl Drawn {
+    fn changed(&self, old: &Self, v: &View, beyond: f32) -> Option<Range<i32>> {
+        if (self.corner, self.base, self.icons.len()) != (old.corner, old.base, old.icons.len()) || self.ends[2..] != old.ends[2..] {
+            return None;
+        }
+        let icon = |s: &Shown| (s.at.0 - v.from - beyond, s.at.0 + s.at.1 - v.from + beyond);
+        let divider = |x: f32| (x - v.from - 2.0, x - v.from + 2.0);
+        let name = |(_, r): (usize, D2D_RECT_F)| if v.floor.side.upright() { (r.top, r.bottom) } else { (r.left, r.right) };
+        let icons = self.icons.iter().zip(&old.icons).filter(|(a, b)| a != b).flat_map(|(a, b)| [icon(a), icon(b)]);
+        let dividers = self.ends[..2].iter().zip(&old.ends[..2]).filter(|(a, b)| a != b).flat_map(|(a, b)| [divider(*a), divider(*b)]);
+        let names = [self.name, old.name].into_iter().flatten().filter(|_| self.name != old.name).map(name);
+        let all = icons.chain(dividers).chain(names).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+        Some(all.map_or(0..0, |(l, r)| l.floor() as i32 - 2..r.ceil() as i32 + 2))
+    }
 }
 
 /// Where everything lies in one picture of the dock. The places given to it are those along the edge of the screen.
@@ -450,6 +478,14 @@ fn lands_on((x, up): (f32, f32), (l, r): (f32, f32), z: &Size) -> bool {
     x >= l && x < r && up <= z.gap + z.plate()
 }
 
+fn strip(side: Side, along: Range<i32>, s: &Surface) -> RECT {
+    if side.upright() {
+        RECT { left: 0, top: along.start.clamp(0, s.h), right: s.w, bottom: along.end.clamp(0, s.h) }
+    } else {
+        RECT { left: along.start.clamp(0, s.w), top: 0, right: along.end.clamp(0, s.w), bottom: s.h }
+    }
+}
+
 /// How large the picture of the dock has to be when its glass is this `long` and `high` is the largest `Size::height`.
 /// Beside the icons it is as wide as the widest `name`.
 fn picture(side: Side, z: &Size, long: f32, high: f32, name: f32, room: (f32, f32), s: f32) -> (i32, i32) {
@@ -541,6 +577,7 @@ impl Dock {
             tiles: Default::default(),
             icons: Icons::new(hwnd),
             art: Default::default(),
+            drawn: Default::default(),
             floor: Default::default(),
             room: Default::default(),
             aim: Default::default(),
@@ -1045,6 +1082,11 @@ impl Dock {
     }
 
     fn render(&self) -> Result<()> {
+        self.drawn.take();
+        self.frame()
+    }
+
+    fn frame(&self) -> Result<()> {
         let t = Instant::now();
         let r = self.paint();
         trace::note("frame", t, self.mouse.get().unwrap_or(-1.0));
@@ -1124,36 +1166,51 @@ impl Dock {
         let p = View { floor: under, from: 0.0, ..view }.area((l, r), (0.0, z.plate()));
         self.glass.shape(p.left, p.top, p.right - p.left, p.bottom - p.top, art.radius)?;
         trace::note("glass", t, 0.0);
-        let to = surf.canvas();
         let lifted = self.held_at().filter(|_| self.lifted());
-        let all = tiles.iter().enumerate().filter(|(i, _)| Some(*i) != lifted).map(|(i, t)| Shown {
+        let icons = tiles.iter().enumerate().filter(|(i, _)| Some(*i) != lifted).map(|(i, t)| Shown {
             i,
             at: pos[i],
             hop: self.bounce.borrow().get(&t.entry.id).map_or(0.0, |b| b.height() * z.icon * 0.44),
             dot: dot(t, a.active.get(), self.calls.borrow().wait_for(t), self.behind.has(&t.entry.id)),
-        });
+            badge: badge::of(&t.entry.id),
+        }).collect::<Vec<_>>();
         let badges: Vec<Option<String>> = tiles.iter().map(|t| Some(badge::of(&t.entry.id)).filter(|n| *n > 0).map(badge::text)).collect();
         for t in badges.iter().flatten() {
             art.want_badge(&a.gfx, t, false, z.icon)?;
             art.want_badge(&a.gfx, t, true, z.icon * z.mag)?;
         }
-        art.draw(&to, &view, ends, all, |i, x, y, s| {
+        let end = pos[pos.len() - 1].0;
+        *self.boxes.borrow_mut() = pos;
+        let name = match self.hit().filter(|_| self.inside.get() && !self.lifted()) {
+            Some(i) => {
+                let s = art.label(&a.gfx, &tiles[i].entry.name, self.longest())?;
+                let (w, h) = (s.width(), s.height());
+                let (l, t) = view.label(self.boxes.borrow()[i], (w, h), a.scale);
+                Some((i, D2D_RECT_F { left: l, top: t, right: l + w, bottom: t + h }))
+            }
+            None => None,
+        };
+        let now = Drawn { corner: (x, y), base: view.base, ends, icons, name };
+        let part = self.drawn.take().and_then(|old| now.changed(&old, &view, z.space)).map(|p| strip(floor.side, p, surf));
+        if part.is_some_and(|p| p.right <= p.left || p.bottom <= p.top) {
+            *self.drawn.borrow_mut() = Some(now);
+            return Ok(());
+        }
+        let to = part.map_or_else(|| surf.canvas(), |p| surf.canvas().only(p));
+        art.draw(&to, &view, ends, now.icons.iter().copied(), |i, x, y, s| {
             self.icons.paint(&to, &tiles[i].entry.id, x, y, s);
             if let Some(t) = &badges[i] {
                 art.put_badge(&to, t, (x, y, s), z.icon, z.space * 0.5);
             }
         });
-        trace::note("last icon", t0, pos[pos.len() - 1].0);
-        *self.boxes.borrow_mut() = pos;
-        if let (true, Some(i)) = (self.inside.get() && !self.lifted(), self.hit()) {
-            let s = art.label(&a.gfx, &tiles[i].entry.name, self.longest())?;
-            let (w, h) = (s.width(), s.height());
-            let (l, t) = view.label(self.boxes.borrow()[i], (w, h), a.scale);
-            to.put(s, l, t, w, h);
+        trace::note("last icon", t0, end);
+        if let Some((i, r)) = now.name {
+            to.put(art.label(&a.gfx, &tiles[i].entry.name, self.longest())?, r.left, r.top, r.right - r.left, r.bottom - r.top);
         }
         let t = Instant::now();
-        let r = surf.present(x, y, 255);
+        let r = part.map_or_else(|| surf.present(x, y, 255), |p| surf.patch(p));
         trace::note("present", t, 0.0);
+        *self.drawn.borrow_mut() = r.is_ok().then_some(now);
         r
     }
 
@@ -1213,7 +1270,7 @@ impl Dock {
                 self.mouse.set(None);
             }
         }
-        let _ = self.render();
+        let _ = self.frame();
         self.appear();
         self.look_for_mouse();
         if ended {
@@ -2265,7 +2322,7 @@ mod tests {
                 let v = View { floor: Floor { side, w: w as f32, h: h as f32 }, from: from as f32, base: base(&z, 1.0, s), z: &z };
                 let surf = Surface::new(&g, HWND::default(), w, h).unwrap();
                 let to = surf.canvas();
-                let shown = (0..n).map(|i| Shown { i, at: boxes[i], hop: if busy && i == 1 { z.icon * 0.44 } else { 0.0 }, dot: [None, Some(Dot::Open), None, Some(Dot::Front), None, None, Some(Dot::Open), Some(Dot::Open), None][i] });
+                let shown = (0..n).map(|i| Shown { i, at: boxes[i], hop: if busy && i == 1 { z.icon * 0.44 } else { 0.0 }, dot: [None, Some(Dot::Open), None, Some(Dot::Front), None, None, Some(Dot::Open), Some(Dot::Open), None][i], badge: 0 });
                 art.draw(&to, &v, ends, shown, |i, x, y, s| to.put(&icons[i], x, y, s, s));
                 if busy {
                     let t = art.label(&g, names[5], most).unwrap();
@@ -2308,6 +2365,67 @@ mod tests {
             let mut out = format!("P6 {} {} 255\n", sw * 2, sh * 2).into_bytes();
             out.extend(all.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
             fs::write(p, out).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_part_drawn_anew_is_the_same_picture() {
+        let g = Gfx::new().unwrap();
+        g.use_font("Inter");
+        let (s, n, c) = (1.5, 16, sizes(40.0, 1.5, 6.0));
+        let icon = g.sprite(90, 90, |rt| unsafe {
+            rt.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: 45.0, Y: 45.0 }, radiusX: 44.0, radiusY: 40.0 }, &brush(rt, rgba(0.9, 0.5, 0.2, 0.8))?);
+            Ok(())
+        }).unwrap();
+        for side in ALL {
+            let (f, room) = (Floor { side, w: 2400.0, h: 1500.0 }, if side.upright() { (40.0, 1500.0) } else { (0.0, 2400.0) });
+            let z = Size::of(n, &c, s, room.1 - room.0, side.upright());
+            let row = rest(n, 9, 3, &z, room);
+            let mut art = Art::new(&g, &z, row[n + 3] - row[n + 2], side.upright(), 0.0, s, false).unwrap();
+            art.want_badge(&g, "3", false, z.icon).unwrap();
+            art.want_badge(&g, "3", true, z.icon * z.mag).unwrap();
+            let (w, h) = picture(side, &z, row[n + 3] - row[n + 2], Size::of(0, &c, s, room.1 - room.0, side.upright()).height(), 200.0, room, s);
+            let (from, corner) = corner(f, room, w, h);
+            let v = View { floor: Floor { side, w: w as f32, h: h as f32 }, from: from as f32, base: base(&z, 1.0, s), z: &z };
+            let frame = |k: usize, art: &mut Art| {
+                let m = row[2] + (row[n - 3] - row[2]) * (k as f32 / 23.0);
+                let (boxes, ends) = spread(&row, &z, Some((m, (k as f32 / 4.0).min(1.0))));
+                let icons = (0..n).map(|i| Shown { i, at: boxes[i], hop: if i == 12 && k > 15 { k as f32 } else { 0.0 }, dot: (i == k / 6 || i == 14).then_some(Dot::Open), badge: if i == 11 && k > 8 || i == 5 { 3 } else { 0 } }).collect();
+                let name = (k != 7).then(|| {
+                    let i = hit(m, &boxes, 9, 3, z.space).unwrap_or(3);
+                    let t = art.label(&g, ["Files", "Browser", "A longer name"][i % 3], 200.0).unwrap();
+                    let (l, t, w, h) = (v.label(boxes[i], (t.width(), t.height()), s).0, v.label(boxes[i], (t.width(), t.height()), s).1, t.width(), t.height());
+                    (i, D2D_RECT_F { left: l, top: t, right: l + w, bottom: t + h })
+                });
+                Drawn { corner, base: v.base, ends, icons, name }
+            };
+            let draw = |to: &Canvas, d: &Drawn, art: &mut Art| {
+                art.draw(to, &v, d.ends, d.icons.iter().copied(), |i, x, y, s| {
+                    to.put(&icon, x, y, s, s);
+                    if d.icons[i].badge > 0 {
+                        art.put_badge(to, "3", (x, y, s), z.icon, z.space * 0.5);
+                    }
+                });
+                if let Some((i, r)) = d.name {
+                    to.put(art.label(&g, ["Files", "Browser", "A longer name"][i % 3], 200.0).unwrap(), r.left, r.top, r.right - r.left, r.bottom - r.top);
+                }
+            };
+            let (kept, whole) = (Surface::new(&g, HWND::default(), w, h).unwrap(), Surface::new(&g, HWND::default(), w, h).unwrap());
+            let (mut old, mut parts, mut drawn) = (None::<Drawn>, 0, 0);
+            for k in (0..24).chain([23]) {
+                let now = frame(k, &mut art);
+                let part = old.as_ref().and_then(|o| now.changed(o, &v, z.space)).map(|p| strip(side, p, &kept));
+                if let Some(p) = part {
+                    parts += 1;
+                    drawn += (p.right - p.left) * (p.bottom - p.top);
+                }
+                draw(&part.map_or_else(|| kept.canvas(), |p| kept.canvas().only(p)), &now, &mut art);
+                draw(&whole.canvas(), &now, &mut art);
+                assert!(kept.pixels() == whole.pixels(), "{side:?}, picture {k}, part {part:?}");
+                old = Some(now);
+            }
+            assert!(frame(23, &mut art).changed(&old.unwrap(), &v, z.space) == Some(0..0), "nothing moved");
+            assert!(parts > 15 && (drawn / parts) as f32 / ((w * h) as f32) < 0.7, "{side:?}: {parts} parts of {}% each", drawn / parts * 100 / (w * h));
         }
     }
 

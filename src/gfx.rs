@@ -224,7 +224,7 @@ impl Surface {
         unsafe {
             let _ = GdiFlush();
         }
-        Canvas { bits: self.bits, w: self.w, h: self.h, _of: PhantomData }
+        Canvas { bits: self.bits, w: self.w, h: self.h, clip: RECT { left: 0, top: 0, right: self.w, bottom: self.h }, _of: PhantomData }
     }
 
     pub fn present(&self, x: i32, y: i32, alpha: u8) -> Result<()> {
@@ -311,6 +311,7 @@ pub struct Canvas<'a> {
     bits: *mut u32,
     w: i32,
     h: i32,
+    clip: RECT,
     _of: PhantomData<&'a Surface>,
 }
 
@@ -332,8 +333,13 @@ impl Canvas<'_> {
         unsafe { std::slice::from_raw_parts_mut(self.bits, (self.w * self.h) as usize) }
     }
 
+    pub fn only(mut self, r: RECT) -> Self {
+        self.clip = RECT { left: r.left.clamp(0, self.w), top: r.top.clamp(0, self.h), right: r.right.clamp(0, self.w), bottom: r.bottom.clamp(0, self.h) };
+        self
+    }
+
     pub fn clear(&self) {
-        unsafe { std::ptr::write_bytes(self.bits, 0, (self.w * self.h) as usize) }
+        self.set(0, 0, self.w, self.h, 0);
     }
 
     /// Copies rows of `w` finished pixels to a place that lies inside.
@@ -348,8 +354,8 @@ impl Canvas<'_> {
 
     /// Replaces a rectangle of whole pixels.
     pub fn set(&self, l: i32, t: i32, r: i32, b: i32, c: u32) {
-        let (l, r) = (l.clamp(0, self.w), r.clamp(0, self.w));
-        for y in t.max(0)..b.min(self.h) {
+        let (l, r) = (l.clamp(self.clip.left, self.clip.right), r.clamp(self.clip.left, self.clip.right));
+        for y in t.max(self.clip.top)..b.min(self.clip.bottom) {
             unsafe { std::slice::from_raw_parts_mut(self.bits.add((y * self.w + l) as usize), (r - l).max(0) as usize) }.fill(c);
         }
     }
@@ -369,8 +375,8 @@ impl Canvas<'_> {
 
     /// Puts a see-through colour over a rectangle of whole pixels.
     pub fn fill(&self, l: i32, t: i32, r: i32, b: i32, c: u32) {
-        for y in t.max(0)..b.min(self.h) {
-            for x in l.max(0)..r.min(self.w) {
+        for y in t.max(self.clip.top)..b.min(self.clip.bottom) {
+            for x in l.max(self.clip.left)..r.min(self.clip.right) {
                 unsafe { over(self.bits.add((y * self.w + x) as usize), _mm_unpacklo_epi8(_mm_cvtsi32_si128(c as i32), _mm_setzero_si128())) };
             }
         }
@@ -385,16 +391,20 @@ impl Canvas<'_> {
     /// Like `put`, but `column` decides which column of the picture is shown at each distance from the left edge, and `line`
     /// which line at each distance from the top.
     pub fn stretch(&self, s: &Sprite, x: f32, y: f32, w: f32, h: f32, column: impl Fn(f32) -> f32, line: impl Fn(f32) -> f32) {
-        let span = |from: f32, len: f32, max: i32| ((from - 1.0).floor() as i32).clamp(0, max)..((from + len + 1.0).ceil() as i32).clamp(0, max);
+        let c = self.clip;
+        let span = |from: f32, len: f32, min: i32, max: i32| ((from - 1.0).floor() as i32).clamp(min, max)..((from + len + 1.0).ceil() as i32).clamp(min, max);
         // The spot in the picture, counted with its clear border, as a whole pixel and a rest of up to 128.
         let spot = |v: f32, n: usize| {
             let v = (v + 0.5).clamp(0.0, (n - 1) as f32);
             let i = (v as usize).min(n - 2);
             (i, ((v - i as f32) * 128.0) as i16)
         };
-        let cols: Vec<(usize, i16)> = span(x, w, self.w).map(|c| spot(column(c as f32 + 0.5 - x), s.w)).collect();
-        let left = span(x, w, self.w).start;
-        for row in span(y, h, self.h) {
+        let cols: Vec<(usize, i16)> = span(x, w, c.left, c.right).map(|c| spot(column(c as f32 + 0.5 - x), s.w)).collect();
+        if cols.is_empty() {
+            return;
+        }
+        let left = span(x, w, c.left, c.right).start;
+        for row in span(y, h, c.top, c.bottom) {
             let (j, fy) = spot(line(row as f32 + 0.5 - y), s.h);
             unsafe {
                 let zero = _mm_setzero_si128();
